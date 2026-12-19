@@ -1,0 +1,5 @@
+<library path="omni_planner">
+  <class type="robot_costmap_plugins::OmniPlanner" base_class_type="nav2_core::GlobalPlanner">
+    <description>Checked straight sidesteps and Smac Omni lattice routes.</description>
+  </class>
+</library>

@@ -1,0 +1,207 @@
+// Copyright 2026 Zach Gaier
+// Licensed under the Apache License, Version 2.0.
+#pragma once
+
+#include <algorithm>
+#include <atomic>
+#include <cmath>
+#include <fstream>
+#include <stdexcept>
+#include <string>
+#include <vector>
+#include "nav2_costmap_2d/costmap_2d.hpp"
+
+namespace robot_costmap_plugins
+{
+// Each component has its own list of SDF bounds that overlap its height range
+// at any lift position. Index candidates by the 5 cm cell containing the
+// rotated component's center. Components carried by the vertical rail move
+// with the lift joint position (metres from the exported travel pose); the
+// lift is checked at its current position or over its whole sweep.
+class HeightMap
+{
+  struct Box
+  {
+    std::string name;
+    double x, y, hx, hy;
+    double z0{-1e9}, z1{1e9};
+  };
+  struct Component
+  {
+    Box shape;
+    bool moving{false};
+    std::vector<Box> solids;
+    std::vector<std::vector<int>> nearby;
+  };
+  std::vector<Component> body_;
+  std::vector<Box> live_;
+  std::vector<int> masks_;
+  int width_{}, height_{};
+  double ox_{}, oy_{};
+  double lift_min_{0}, lift_max_{0};
+  struct Lift
+  {
+    std::atomic<double> value{std::nan("")};
+    Lift() = default;
+    Lift(const Lift & o) {value = o.value.load();}
+    Lift & operator=(const Lift & o) {value = o.value.load(); return *this;}
+    double load() const {return value.load();}
+    void store(double v) {value = v;}
+  } lift_;
+  static constexpr double res = 0.05;
+
+  static Box readBox(std::istream & in)
+  {
+    Box b;
+    if (!(in >> b.name >> b.x >> b.y >> b.hx >> b.hy >> b.z0 >> b.z1) || b.hx <= 0 ||
+      b.hy <= 0 || !(b.z0 <= b.z1))
+    {
+      throw std::runtime_error("Invalid lab box");
+    }
+    return b;
+  }
+
+public:
+  bool active() const {return !body_.empty();}
+
+  // Joint travel limits and the live joint position. Until a position is
+  // known, moving components are checked over their whole range.
+  double liftMin() const {return lift_min_;}
+  double liftMax() const {return lift_max_;}
+  void setLift(double q)
+  {
+    lift_.store(std::isfinite(q) ? std::clamp(q, lift_min_, lift_max_) : std::nan(""));
+  }
+  bool liftKnown() const {return std::isfinite(lift_.load());}
+
+  void load(const std::string & path)
+  {
+    body_.clear();
+    if (path.empty()) {return;}
+    std::ifstream in(path);
+    load(in);
+  }
+
+  void load(std::istream & in)
+  {
+    body_.clear();
+    live_.clear();
+    int count;
+    if (!(in >> width_ >> height_ >> ox_ >> oy_ >> count >> lift_min_ >> lift_max_) ||
+      width_ <= 0 || height_ <= 0 || count <= 0 || lift_min_ > 0 || lift_max_ < 0)
+    {
+      throw std::runtime_error("Invalid lab height map");
+    }
+    for (int i = 0; i < count; ++i) {
+      auto & part = body_.emplace_back();
+      int moving;
+      if (!(in >> part.shape.name >> part.shape.x >> part.shape.y >> part.shape.hx >>
+        part.shape.hy >> part.shape.z0 >> part.shape.z1 >> moving) ||
+        part.shape.hx <= 0 || part.shape.hy <= 0 || !(part.shape.z0 <= part.shape.z1))
+      {
+        throw std::runtime_error("Invalid lab component");
+      }
+      part.moving = moving != 0;
+      const double r = std::hypot(part.shape.hx, part.shape.hy);
+      part.nearby.resize(width_ * height_);
+      int n;
+      if (!(in >> n) || n <= 0) {throw std::runtime_error("Missing static bounds");}
+      for (int k = 0; k < n; ++k) {
+        const auto & ob = part.solids.emplace_back(readBox(in));
+        const int x0 = std::max(0, int((ob.x - ob.hx - r - ox_) / res));
+        const int y0 = std::max(0, int((ob.y - ob.hy - r - oy_) / res));
+        const int x1 = std::min(width_ - 1, int((ob.x + ob.hx + r - ox_) / res));
+        const int y1 = std::min(height_ - 1, int((ob.y + ob.hy + r - oy_) / res));
+        for (int j = y0; j <= y1; ++j) {
+          for (int u = x0; u <= x1; ++u) {
+            part.nearby[j * width_ + u].push_back(k);
+          }
+        }
+      }
+    }
+    masks_.resize(width_ * height_);
+    for (int & mask : masks_) {
+      if (!(in >> mask) || mask < 0 || mask > 7) {
+        throw std::runtime_error("Invalid occupancy mask");
+      }
+    }
+  }
+
+  void refresh(const nav2_costmap_2d::Costmap2D & grid)
+  {
+    if (std::abs(grid.getResolution() - res) > 1e-6 ||
+      std::abs(grid.getOriginX() - ox_) > 1e-5 || std::abs(grid.getOriginY() - oy_) > 1e-5 ||
+      int(grid.getSizeInCellsX()) != width_ || int(grid.getSizeInCellsY()) != height_)
+    {
+      throw std::runtime_error("Lab collision grid does not match Nav2 map");
+    }
+    // Preserve unknown-height scan marks in otherwise free space at all heights.
+    live_.clear();
+    for (int j = 0; j < height_; ++j) {
+      for (int i = 0; i < width_; ++i) {
+        if (!masks_[j * width_ + i] && grid.getCost(i, j) >= 254) {
+          live_.push_back({"scan/unknown", ox_ + (i + .5) * res,
+            oy_ + (j + .5) * res, res / 2, res / 2});
+        }
+      }
+    }
+  }
+
+  // Collision at the live lift position (whole range until it is known).
+  bool blocked(double x, double y, double yaw, std::string * reason = nullptr) const
+  {
+    const double q = lift_.load();
+    return std::isfinite(q) ? blockedAt(x, y, yaw, q, q, reason) :
+           blockedAt(x, y, yaw, lift_min_, lift_max_, reason);
+  }
+
+  // Collision for any lift position in [q0, q1]: moving components cover every
+  // height they can occupy in that interval.
+  bool blockedAt(
+    double x, double y, double yaw, double q0, double q1,
+    std::string * reason = nullptr) const
+  {
+    if (!std::isfinite(x + y + yaw + q0 + q1)) {return true;}
+    const double c = std::cos(yaw), s = std::sin(yaw), a = std::abs(c), b = std::abs(s);
+    for (const auto & part : body_) {
+      const auto & body = part.shape;
+      const double z0 = body.z0 + (part.moving ? q0 : 0.0);
+      const double z1 = body.z1 + (part.moving ? q1 : 0.0);
+      const double px = x + c * body.x - s * body.y, py = y + s * body.x + c * body.y;
+      const double hx = a * body.hx + b * body.hy, hy = b * body.hx + a * body.hy;
+      if (px - hx < ox_ || py - hy < oy_ || px + hx > ox_ + width_ * res ||
+        py + hy > oy_ + height_ * res)
+      {
+        if (reason) {*reason = body.name + " outside map";}
+        return true;
+      }
+      const auto intersects = [&](const Box & ob) {
+          if (ob.z1 < z0 || ob.z0 > z1) {return false;}
+          const double dx = ob.x - px, dy = ob.y - py;
+          if (std::abs(dx) > hx + ob.hx || std::abs(dy) > hy + ob.hy ||
+            std::abs(c * dx + s * dy) > body.hx + a * ob.hx + b * ob.hy ||
+            std::abs(c * dy - s * dx) > body.hy + b * ob.hx + a * ob.hy)
+          {
+            return false;
+          }
+          if (reason) {*reason = body.name + " intersects " + ob.name;}
+          return true;
+        };
+      const int cell = int((py - oy_) / res) * width_ + int((px - ox_) / res);
+      for (int k : part.nearby[cell]) {
+        if (intersects(part.solids[k])) {return true;}
+      }
+      for (const auto & ob : live_) {
+        if (intersects(ob)) {return true;}
+      }
+    }
+    return false;
+  }
+
+  // True if the rail can travel its full stroke at this pose (rail at rest).
+  bool railSweepBlocked(double x, double y, double yaw, std::string * reason = nullptr) const
+  {
+    return blockedAt(x, y, yaw, lift_min_, lift_max_, reason);
+  }
+};
+}  // namespace robot_costmap_plugins

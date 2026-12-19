@@ -17,6 +17,10 @@ setup(
             glob('launch/*.launch.py')),
         (os.path.join('share', package_name, 'worlds'),
             glob('worlds/*.sdf')),
+        *[(os.path.join('share', package_name, folder),
+           [name for name in glob(folder + '/*') if os.path.isfile(name)])
+          for folder in ('worlds/lab_twin', 'worlds/lab_twin/meshes', 'worlds/lab_twin/textures')
+          if os.path.isdir(folder)],
         (os.path.join('share', package_name), ['README.md']),
     ],
     install_requires=['setuptools'],

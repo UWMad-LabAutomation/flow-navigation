@@ -6,13 +6,13 @@ keeping the Omni model available for obstacle avoidance.
 
 Outside a 15-degree forward cone, each predicted velocity contributes
 `max(abs(vy) - tan(half_angle) * max(vx, 0), 0)` to the cost. This permits small
-tracking corrections. The default weight is 60. It drops to 4 when both:
+tracking corrections. The configured weight is 60. It drops to 2 when both:
 
 - the robot faces the local route within 0.5 rad; and
-- a known lethal obstacle cell lies 0.32-1.5 m ahead, within +/-0.425 m laterally.
+- a known lethal obstacle cell lies 0.36-1.90 m ahead, within +/-0.48 m laterally.
 
-The forward probe begins beyond the padded rail-mounted camera envelope. The
-lateral probe covers the 0.75 m rail width with an additional 0.05 m per side.
+The forward probe begins at the padded front of the travel footprint. The
+lateral probe covers the 0.76 m footprint width with an additional 0.10 m per side.
 
 Unknown cells do not trigger the reduced penalty. Checks use the existing local
 costmap (static map plus camera observations). MPPI footprint collision costs,

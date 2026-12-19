@@ -1,57 +1,90 @@
 # robot_description
 
-This package contains the simplified URDF/Xacro description of the I2RT
-LinearBot FLOW base. The November 9, 2026 update incorporates the user-supplied
-base and arm-rail dimensions, with **+X forward**, +Y left and +Z up.
+## Local LinearBot model
 
-| Part | Geometry and placement |
-| --- | --- |
-| Base | 0.54 x 0.54 m in X/Y; provisional 0.20 m height, from Z=0.08 to 0.28 m |
-| Arm rail | 0.10 x 0.75 x 0.05 m in X/Y/Z, centered at `(0.20, 0, 1.25)` m; length along Y |
-| Upright | User-selected 0.20 x 0.15 x 0.945 m in X/Y/Z, centered at `(0.15, 0, 0.7525)` m; connects base top to rail bottom at Z=1.225 m |
-| Camera enclosure | 0.027 x 0.124 x 0.029 m in camera X/Y/Z, in front of the rail |
+From the workspace root, with GitHub CLI authenticated for read access to
+`UWMad-LabAutomation/lab-twin` and Python NumPy and SciPy available, run
 
-The rail's front face at X=0.25 m is 2 cm behind the base front. The upright's
-front face is flush with it and its base stays within the chassis. These
-upright dimensions are a user-selected modeling choice, not measured hardware.
+```bash
+source /opt/ros/jazzy/setup.bash
+python3 src/robot_description/scripts/import_lab_twin.py
+colcon build --symlink-install --packages-select robot_description
+source install/setup.bash
+```
 
-The base retains a provisional 80 kg mass and uniform-box inertia. Its center
-of mass is at the box center; upper-structure masses are not guessed. The
-upright and rail are fixed visual/collision geometry, without elevator motion
-or YAM arms. The simulation generator copies these upper shapes into the
-Gazebo world, while its source SDF defines the matching base and approximate
-wheels. The camera enclosure has URDF collision geometry, but the generated
-Gazebo world keeps it visual-only to avoid self-hits at the ray origin. Nav2's
-conservative footprint still encloses the camera housing. Height, ground
-clearance, caster geometry, mount details and dynamics
-still require hardware measurement and validation.
+The importer reads a pinned Git tree, verifies each blob and keeps the
+assembled URDF, 22 meshes, D405 notices and generated travel Xacro under
+`urdf/lab_twin/`. These private files are Git-ignored. Keep them local,
+including the installed package. Use `--offline` to regenerate from the
+previously fetched inputs. A new checkout needs its own import and build.
+
+The default `robot_model:=auto` selects the installed travel Xacro when
+available. Choose `robot_model:=lab_twin` to require it or
+`robot_model:=simple` for the original 0.54 m square box model and fixed
+0.75 m transverse rail.
+
+The importer resolves the URDF from its centered, ground-level root, with
++X forward, +Y left and +Z up. It fixes the lift at 0.75 m extension,
+both joint 4 angles at +90° and other joints at zero. This folds the
+grippers upward. It combines the visuals into `base_link` and uses
+axis-aligned collision boxes per part except for the wheel modules.
+Gazebo retains the existing approximate wheel contacts, drive, provisional
+80 kg total mass and inertias. Wheel meshes stay fixed. The three D405
+housings are passive geometry. No arm, gripper or lift control is included.
+
+### Vertical rail joint
+
+The lab-twin parts carried by the rail (holder, both arms and grippers) are
+grouped in the `lab_carriage` macro and attached to `rail_carriage` through the
+prismatic `linear_rail` joint. Joint position 0 is the exported pose, 0.75 m up
+the 1.0 m stroke in the travel model, so the limits are -0.75 to +0.25 m. The
+joint's velocity limit is the `rail_max_speed` xacro argument, default 0.10 m/s.
+The carriage mass and inertia (21.2 kg) are summed from the lab-twin link
+masses. The head camera is mounted on the fixed mast in the lab-twin URDF and
+does not move. `python3 src/robot_description/scripts/import_lab_twin.py --offline`
+also writes `rail_travel.json` and `rail_manipulation.json` (stroke, exported
+position, lift-carried collision boxes). Poses and meshes are unchanged.
+
+### Local arm-base span
+
+The generated travel model uses two private STL copies with the outboard
+plate ends shortened to Y = ±0.38 m. The importer compresses the flange
+geometry beyond |Y| = 0.34 m, keeping the housing and inboard plate edges
+fixed. The rail, mounts, arm transforms and 0.61 m arm spacing are unchanged.
+The pinned URDF and original meshes remain untouched. Collision boxes follow
+the modified visuals. The exact plate details and bolt pattern are illustrative.
+
+Regenerate older local models before using the 76 cm Nav2 footprint.
+
+```bash
+python3 src/robot_description/scripts/import_lab_twin.py --offline
+colcon build --symlink-install --packages-select robot_description robot_costmap_plugins robot_navigation
+source install/setup.bash
+```
 
 ## Forward-facing Gemini 335L
 
-The Orbbec Gemini 335L faces **+X** with downward pitch. Its default reference
-is **(0.275, 0, 1.25) m** relative to `base_link`, preserving 2.5 cm clearance
-ahead of the rail's front face at X=0.25 m so it does not obstruct the view.
-This mount offset and the
-centered enclosure/optical reference are provisional. The real depth origin
-is at the left IR imager; use measured mounting and calibrated driver
-extrinsics for hardware. The former RealSense enclosure offset is removed.
+The provisional 27 × 124 × 29 mm housing sits on a 10 mm shelf above the
+mesh deck at Z=0.296 m. The carriage extends about 48 mm past the base, so
+the shelf projects forward. The housing center is (0.3075, 0, 0.3205) m
+and its front is flush with the carriage at X≈0.321 m. The simple model
+uses a taller shelf to reach the same pose. Gazebo renders the shelf and
+housing without collisions to avoid self-hits. Both are inside the footprint.
+Measure the optical center and bracket transform before hardware use.
 
-Automatic pitch is **0.33127 rad (18.98 degrees)** with zero roll/yaw. The
-bottom edge of the nominal 90 x 65 degree view reaches level ground 1 m beyond
-the base front, at X=0.27+1.0=1.27 m. The center ray looks farther ahead.
-This is a launch-time geometric calculation, not an actuated tilt or physical
-calibration. Camera pose overrides hold a fixed pose and do not animate or
-resize the rail. They also do not resize Nav2's fixed footprint: if a changed
-position or orientation extends the housing beyond the default envelope,
-update the footprint before navigation.
+Auto pitch only tilts down. At this low height the level camera already sees
+the ground at X≈0.811 m (about 0.54 m beyond the deck). The 1 m nominal
+ground-distance target applies when the camera is high enough. A low mount
+can miss nearby overhangs. The scan height filter cannot recover unseen
+objects. Pose overrides leave the bracket, rail and Nav2 footprint fixed.
 
 Adjust the pose with these Xacro arguments:
 
 | Argument | Default | Meaning |
 | --- | --- | --- |
-| `camera_x` | `0.275` | Provisional reference 2.5 cm ahead of the rail front, in metres |
+| `camera_x` | `0.3075` | Provisional reference X in metres |
 | `camera_y` | `0.0` | Leftward offset in metres |
-| `camera_z` | `1.25` | Camera reference height above the floor in metres |
+| `camera_z` | `0.3205` | Camera reference height above the floor in metres |
 | `camera_roll` | `0.0` | Roll in radians |
 | `camera_pitch` | `auto` | Calculate ground coverage, or specify downward pitch in radians |
 | `camera_yaw` | `0.0` | Yaw in radians; zero faces robot +X |
@@ -114,7 +147,8 @@ usable stereo coverage vary with calibration and distance.
 
 The legacy `laser_link` remains for explicit `sensor:=lidar` use. The default
 `sensor:=camera` activates only depth sensing in Gazebo and projects its
-point cloud into `/scan` for AMCL, costmaps, and the collision monitor.
+point cloud into `/scan` for costmaps and the collision monitor. AMCL uses
+the map-filtered `/scan_localization`.
 
 References:
 

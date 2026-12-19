@@ -26,17 +26,22 @@
   <xacro:property name="support_height" value="${rail_z - rail_height / 2.0 - base_top}" />
   <xacro:property name="support_z" value="${base_top + support_height / 2.0}" />
 
-  <!--
-    Gemini 335L nominal depth-reference pose relative to base_link.
-    The default camera sits just ahead of the rail's +X face, centered in Y,
-    to avoid self-occlusion. The rail's long direction is Y.
-    Its precise mount/optical-center offset is provisional, in metres/radians.
-    Zero yaw faces +X. Auto pitch targets ground 1 m beyond the base front.
-    Rail and camera are fixed; camera pose overrides do not animate the rail.
-  -->
-  <xacro:arg name="camera_x" default="0.275" />
+  <!-- Local, fixed travel geometry is optional on machines without lab access. -->
+  <xacro:arg name="robot_model" default="auto" />
+  <xacro:property name="has_lab_twin" value="false" />
+  <xacro:if value="${'$(arg robot_model)' == 'manipulation'}">
+    <xacro:include filename="lab_twin/manipulation.xacro" />
+  </xacro:if>
+  <xacro:unless value="${'$(arg robot_model)' == 'manipulation'}">
+    <xacro:include filename="lab_twin/travel.xacro" optional="true" />
+  </xacro:unless>
+  <xacro:property name="detailed" value="${has_lab_twin if '$(arg robot_model)' == 'auto' else '$(arg robot_model)' in ('lab_twin', 'manipulation')}" />
+
+  <!-- The 27 mm deep housing sits on a deck extension. Its +X face is
+       flush with the carriage front (X=0.321 m). Optical center is nominal. -->
+  <xacro:arg name="camera_x" default="0.3075" />
   <xacro:arg name="camera_y" default="0.0" />
-  <xacro:arg name="camera_z" default="1.25" />
+  <xacro:arg name="camera_z" default="0.3205" />
   <xacro:arg name="camera_roll" default="0.0" />
   <xacro:arg name="camera_pitch" default="auto" />
   <xacro:arg name="camera_yaw" default="0.0" />
@@ -78,22 +83,27 @@
   </joint>
 
   <link name="base_link">
-    <visual>
-      <origin xyz="0 0 ${base_clearance + base_height / 2.0}" rpy="0 0 0" />
-      <geometry>
-        <box size="${base_length} ${base_width} ${base_height}" />
-      </geometry>
-      <material name="flow_base_blue">
-        <color rgba="0.12 0.30 0.65 1.0" />
-      </material>
-    </visual>
+    <xacro:if value="${detailed}">
+      <xacro:lab_geometry />
+    </xacro:if>
+    <xacro:unless value="${detailed}">
+      <visual>
+        <origin xyz="0 0 ${base_clearance + base_height / 2.0}" rpy="0 0 0" />
+        <geometry>
+          <box size="${base_length} ${base_width} ${base_height}" />
+        </geometry>
+        <material name="flow_base_blue">
+          <color rgba="0.12 0.30 0.65 1.0" />
+        </material>
+      </visual>
 
-    <collision>
-      <origin xyz="0 0 ${base_clearance + base_height / 2.0}" rpy="0 0 0" />
-      <geometry>
-        <box size="${base_length} ${base_width} ${base_height}" />
-      </geometry>
-    </collision>
+      <collision>
+        <origin xyz="0 0 ${base_clearance + base_height / 2.0}" rpy="0 0 0" />
+        <geometry>
+          <box size="${base_length} ${base_width} ${base_height}" />
+        </geometry>
+      </collision>
+    </xacro:unless>
 
     <inertial>
       <origin xyz="${com_x} ${com_y} ${com_z}" rpy="0 0 0" />
@@ -105,7 +115,32 @@
     </inertial>
   </link>
 
-  <!-- Fixed structure only: no articulated elevator or YAM arms. Upper-body
+  <!-- Vertical rail. The lab-twin parts it carries (holder, arms, head) keep
+       their exported poses at joint position 0. The joint's lower limit is the
+       bottom of the stroke and the upper limit is the top. The elevator's
+       maximum is 0.3 m/s with its rails; navigation is limited to 0.10 m/s. -->
+  <xacro:arg name="rail_max_speed" default="0.10" />
+  <xacro:if value="${detailed}">
+    <link name="rail_carriage">
+      <xacro:lab_carriage />
+      <inertial>
+        <origin xyz="${rail_com}" rpy="0 0 0" />
+        <mass value="${rail_mass}" />
+        <inertia ixx="${rail_ixx}" ixy="${rail_ixy}" ixz="${rail_ixz}"
+                 iyy="${rail_iyy}" iyz="${rail_iyz}" izz="${rail_izz}" />
+      </inertial>
+    </link>
+    <joint name="linear_rail" type="prismatic">
+      <parent link="base_link" />
+      <child link="rail_carriage" />
+      <origin xyz="0 0 0" rpy="0 0 0" />
+      <axis xyz="0 0 1" />
+      <limit lower="${-rail_position}" upper="${rail_stroke - rail_position}"
+             effort="300" velocity="$(arg rail_max_speed)" />
+    </joint>
+  </xacro:if>
+
+  <!-- Fixed structures for the simple model and camera shelf. Upper-body
        mass distribution is unknown; retain the provisional aggregate inertia. -->
   <xacro:macro name="structure_box" params="name length width height x z">
     <link name="${name}">
@@ -125,14 +160,20 @@
       <origin xyz="${x} 0 ${z}" rpy="0 0 0" />
     </joint>
   </xacro:macro>
-  <xacro:structure_box name="rail_support_link" length="${support_length}"
-                       width="${support_width}" height="${support_height}"
-                       x="${support_x}" z="${support_z}" />
-  <xacro:structure_box name="arm_rail_link" length="${rail_length}"
-                       width="${rail_width}" height="${rail_height}"
-                       x="${rail_x}" z="${rail_z}" />
+  <xacro:unless value="${detailed}">
+    <xacro:structure_box name="rail_support_link" length="${support_length}"
+                         width="${support_width}" height="${support_height}"
+                         x="${support_x}" z="${support_z}" />
+    <xacro:structure_box name="arm_rail_link" length="${rail_length}"
+                         width="${rail_width}" height="${rail_height}"
+                         x="${rail_x}" z="${rail_z}" />
+  </xacro:unless>
+  <!-- Approximate shelf from the deck to the front lip of the carriage. -->
+  <xacro:property name="deck_z" value="${0.296 if detailed else base_top}" />
+  <xacro:structure_box name="camera_shelf" length="0.101" width="0.124"
+                       height="${0.306 - deck_z}" x="0.2705" z="${(deck_z + 0.306) / 2}" />
 
-  <!-- Single rail-mounted Gemini 335L, 90 x 65 degree nominal depth FOV.
+  <!-- Single deck-mounted Gemini 335L, 90 x 65 degree nominal depth FOV.
        camera_link uses X forward, Y left, Z up; mount stays base-relative. -->
   <joint name="base_link_to_camera_link" type="fixed">
     <parent link="base_link" />

@@ -1,0 +1,3 @@
+<library path="height_critic">
+  <class type="mppi::critics::HeightCritic" base_class_type="mppi::critics::CriticFunction"/>
+</library>

@@ -1,0 +1,261 @@
+# Copyright 2026 Zach Gaier
+# Licensed under the Apache License, Version 2.0.
+
+"""Build a static Gazebo lab and its aligned Nav2 occupancy grid from the same URDF."""
+
+from collections import defaultdict
+import itertools
+import math
+from pathlib import Path
+import xml.etree.ElementTree as ET
+
+import numpy as np
+from scipy.spatial import ConvexHull
+from scipy.spatial.transform import Rotation
+
+
+RESOLUTION = 0.05
+HEIGHT = 2.0
+BANDS = ((1, 0., .35), (2, .35, .88), (4, .88, HEIGHT))
+URDF = 'stanat_ta315_2hi.urdf'
+CORNERS = np.array(list(itertools.product((-1, 1), repeat=3)))
+
+
+def vector(text):
+    """Read a URDF vector in metres or radians."""
+    return np.fromstring(text, sep=' ')
+
+
+def transform(element):
+    """Return the parent-to-child transform at the exported zero joint position."""
+    matrix = np.eye(4)
+    origin = element.find('origin')
+    if origin is not None:
+        matrix[:3, 3] = vector(origin.get('xyz', '0 0 0'))
+        matrix[:3, :3] = Rotation.from_euler('xyz', vector(origin.get('rpy', '0 0 0'))).as_matrix()
+    return matrix
+
+
+def link_transforms(robot):
+    """Compose every fixed and moving link in the lab's world frame."""
+    poses = {'world': np.eye(4)}
+    pending = list(robot.findall('joint'))
+    while pending:
+        before = len(pending)
+        for joint in pending[:]:
+            parent = joint.find('parent').get('link')
+            if parent in poses:
+                poses[joint.find('child').get('link')] = poses[parent] @ transform(joint)
+                pending.remove(joint)
+        if len(pending) == before:
+            raise ValueError('Disconnected lab joint tree')
+    return poses
+
+
+def collision_vertices(shape, assets):
+    """Bound each primitive or convex STL for conservative cell intersection tests."""
+    if shape.tag == 'box':
+        return CORNERS * vector(shape.get('size')) / 2
+    if shape.tag == 'mesh':
+        triangles = np.fromfile(assets / shape.get('filename'),
+                                dtype='(3,)<f4,(3,3)<f4,<u2', offset=84)
+        return triangles['f1'].reshape(-1, 3) * vector(shape.get('scale', '1 1 1'))
+    radius = float(shape.get('radius'))
+    if shape.tag == 'sphere':
+        return CORNERS * radius
+    if shape.tag != 'cylinder':
+        raise ValueError(f'Unsupported lab collision {shape.tag}')
+    # A circumscribed polygon contains the round section, including between vertices.
+    angles = np.arange(24) * (math.pi / 12)
+    ring = np.column_stack((np.cos(angles), np.sin(angles))) * radius / math.cos(math.pi / 24)
+    half = float(shape.get('length')) / 2
+    return np.vstack([np.column_stack((ring, np.full(24, z))) for z in (-half, half)])
+
+
+def occupancy(solids, floor):
+    """Project the travel-height solids onto a 5 cm grid, including sub-cell features."""
+    lower = np.floor(floor[:, :2].min(0) / RESOLUTION).astype(int) - 6
+    upper = np.ceil(floor[:, :2].max(0) / RESOLUTION).astype(int) + 6
+    grid = np.full(tuple((upper - lower)[::-1]), 0, dtype=np.uint8)
+    y, x = np.indices(grid.shape)
+    centers = (np.stack((x, y), axis=2) + lower + 0.5) * RESOLUTION
+    inside = (centers >= floor[:, :2].min(0)) & (centers <= floor[:, :2].max(0))
+    grid[inside.all(axis=2)] = 254
+    for points in solids:
+        if points[:, 2].max() <= 1e-6 or points[:, 2].min() > HEIGHT:
+            continue
+        xy = points[:, :2]
+        # Separating axes for a convex hull vs. square cells. The bounding box
+        # supplies the two cell axes. Hull normals supply the remaining axes.
+        start = np.maximum(np.floor(xy.min(0) / RESOLUTION).astype(int) - lower, 0)
+        stop = np.minimum(np.ceil(xy.max(0) / RESOLUTION).astype(int) - lower, upper - lower)
+        if np.any(stop <= start):
+            continue
+        region = np.s_[start[1]:stop[1], start[0]:stop[0]]
+        equations = ConvexHull(xy).equations
+        normals = equations[:, :2]
+        extent = np.abs(normals).sum(axis=1) * (RESOLUTION / 2)
+        overlaps = (centers[region] @ normals.T + equations[:, 2]) <= extent + 1e-10
+        grid[region][overlaps.all(axis=2)] = 0
+    return grid, lower * RESOLUTION
+
+
+def add_geometry(link, source, pose, assets, name):
+    """Copy a URDF visual or collision with its world pose into a static SDF link."""
+    item = ET.SubElement(link, source.tag, name=name)
+    quat = Rotation.from_matrix(pose[:3, :3]).as_quat()
+    ET.SubElement(item, 'pose', rotation_format='quat_xyzw').text = ' '.join(
+        map(str, [*pose[:3, 3], *quat]))
+    shape = source.find('geometry')[0]
+    target = ET.SubElement(ET.SubElement(item, 'geometry'), shape.tag)
+    for key, value in shape.attrib.items():
+        if key == 'filename':
+            path = assets / value
+            if not path.is_file():
+                raise FileNotFoundError(path)
+            ET.SubElement(target, 'uri').text = path.as_uri()
+        else:
+            ET.SubElement(target, key).text = value
+
+
+def _group_hardware(room, parts, grid, origin, layers):
+    """Enclose nearby small fittings only where every covered map cell is occupied."""
+    groups = defaultdict(list)
+    grouped = []
+    for link, collision, xyz in parts:
+        low, high = xyz.min(0), xyz.max(0)
+        if (high - low).max() < 0.15 and low[2] >= 0:
+            bucket = tuple(np.floor((low + high) / (2 * 0.15)))
+            groups[link, bucket].append((collision, low, high))
+
+    for index, group in enumerate(groups.values()):
+        if len(group) < 2:
+            continue
+        items, lows, highs = zip(*group)
+        low = np.min(lows, axis=0)
+        high = np.max(highs, axis=0)
+        i, j = np.floor((low[:2] - origin) / RESOLUTION).astype(int)
+        u, v = np.ceil((high[:2] - origin) / RESOLUTION).astype(int)
+        if i < 0 or j < 0 or u > grid.shape[1] or v > grid.shape[0] or grid[j:v, i:u].any():
+            continue
+        # Include the entire grouped collision box in the corresponding height masks.
+        for bit, bottom, top in BANDS:
+            if high[2] >= bottom and low[2] <= top:
+                layers[j:v, i:u] |= bit
+        for item in items:
+            room.remove(item)
+        box = ET.SubElement(room, 'collision', name=f'hardware_group_{index}')
+        ET.SubElement(box, 'pose').text = ' '.join(map(str, (low + high) / 2)) + ' 0 0 0'
+        grouped.append((box.get('name'), low, high))
+        shape = ET.SubElement(ET.SubElement(box, 'geometry'), 'box')
+        ET.SubElement(shape, 'size').text = ' '.join(map(str, high - low))
+    return grouped
+
+
+def generate_lab(worlds, output, spawn, show_ceiling=False, full_collisions=False):
+    """Generate a private per-launch world and map without changing imported assets."""
+    worlds = Path(worlds).resolve()
+    assets = worlds / 'lab_twin'
+    if not (assets / URDF).is_file():
+        raise FileNotFoundError(
+            'Run python3 src/robot_simulation/scripts/import_lab_scene.py from robot_ws '
+            'and rebuild robot_simulation to install the lab assets.')
+    robot = ET.parse(assets / URDF)
+    transforms = link_transforms(robot)
+    ET.register_namespace('gz', 'http://gazebosim.org/schema')
+    tree = ET.parse(worlds / 'flow_base.sdf')
+    world = tree.find('world')
+    world.set('name', 'rolling_mill_lab')
+    # The imported floor slab replaces the template plane. Preserve wheel friction.
+    ground = world.find("model[@name='ground_plane']")
+    surface = ground.find('link/collision/surface')
+    world.remove(ground)
+    model = ET.SubElement(world, 'model', name='rolling_mill_lab_static')
+    ET.SubElement(model, 'static').text = 'true'
+    room = ET.SubElement(model, 'link', name='room')
+    floor = None
+    parts = []
+    for link in robot.findall('link'):
+        frame = transforms[link.get('name')]
+        for kind in ('visual', 'collision'):
+            for i, source in enumerate(link.findall(kind)):
+                shape = source.find('geometry')[0]
+                if not show_ceiling and kind == 'visual' and shape.get('filename') in {
+                        'meshes/ceiling.obj', 'meshes/mill_static__c_fffff7ff.obj'}:
+                    continue
+                pose = frame @ transform(source)
+                name = f"{link.get('name')}_{kind}_{i}"
+                add_geometry(room, source, pose, assets, name)
+                if kind == 'collision':
+                    vertices = collision_vertices(shape, assets) @ pose[:3, :3].T + pose[:3, 3]
+                    if name == 'mill_static_collision_0':
+                        if abs(vertices[:, 2].max()) > 1e-6:
+                            raise ValueError('Expected lab floor at z=0')
+                        floor = vertices
+                        room[-1].append(surface)
+                    else:
+                        parts.append((link.get('name'), room[-1], vertices))
+    if floor is None:
+        raise ValueError('Missing lab floor')
+    grid, origin = occupancy((xyz for _, _, xyz in parts), floor)
+    # Keep the complete /map for localization. Bits identify occupied height bands.
+    layers = np.zeros_like(grid)
+    for bit, bottom, top in BANDS:
+        band, _ = occupancy((v for _, _, v in parts
+                             if v[:, 2].max() >= bottom and v[:, 2].min() <= top), floor)
+        layers[band == 0] |= bit
+    bounds = []
+    if not full_collisions:
+        bounds = _group_hardware(room, parts, grid, origin, layers)
+    # Match the exported SDF, including any consolidated hardware boxes.
+    retained = set(room.findall('collision'))
+    bounds.extend((item.get('name'), v.min(0), v.max(0))
+                  for _, item, v in parts if item in retained)
+    # Preserve the floor perimeter independently of the rasterized wall cells.
+    low, high = floor.min(0), floor.max(0)
+    for axis in (0, 1):
+        for side in (low[axis], high[axis]):
+            lo, hi = low.copy(), high.copy()
+            lo[axis], hi[axis], hi[2] = side - .0001, side + .0001, HEIGHT
+            bounds.append(('floor_edge', lo, hi))
+    x, y, yaw = spawn
+    base = world.find("model[@name='flow_base']")
+    z = base.findtext('pose').split()[2]
+    base.find('pose').text = f'{x} {y} {z} 0 0 {yaw}'
+    output = Path(output)
+    output.mkdir(parents=True, exist_ok=True)
+    np.save(output / 'bands.npy', layers)
+    with (output / 'lab_bounds.txt').open('w') as stream:
+        for name, lo, hi in bounds:
+            if hi[2] > 0 and lo[2] <= HEIGHT:
+                print(name, *lo, *hi, file=stream)
+    tree.write(output / 'lab.sdf', encoding='utf-8', xml_declaration=True)
+    header = f'P5\n{grid.shape[1]} {grid.shape[0]}\n255\n'.encode()
+    (output / 'lab.pgm').write_bytes(header + grid[::-1].tobytes())
+    (output / 'lab.yaml').write_text(
+        f'image: lab.pgm\nmode: trinary\nresolution: {RESOLUTION}\n'
+        f'origin: [{origin[0]:.3f}, {origin[1]:.3f}, 0.0]\n'
+        'negate: 0\noccupied_thresh: 0.65\nfree_thresh: 0.196\n')
+    return grid, origin
+
+
+def check_spawn(grid, origin, spawn, footprint, padding):
+    """Reject a padded rectangular footprint intersecting any occupied map cell."""
+    x, y, yaw = spawn
+    c, s = math.cos(yaw), math.sin(yaw)
+    rotation = np.array([[c, -s], [s, c]])
+    corners = np.array(footprint)
+    corners += np.sign(corners) * padding
+    world = corners @ rotation.T + [x, y]
+    if ((world < origin).any() or
+            (world >= origin + np.array(grid.shape[::-1]) * RESOLUTION).any()):
+        raise ValueError('Lab spawn lies outside the map')
+    cells = (np.argwhere(grid == 0)[:, ::-1] + 0.5) * RESOLUTION + origin
+    axes = np.vstack([np.eye(2), rotation.T])
+    half = np.abs(axes).sum(axis=1) * RESOLUTION / 2
+    shape = world @ axes.T
+    centers = cells @ axes.T
+    overlap = (centers + half > shape.min(0) + 1e-9) & (centers - half < shape.max(0) - 1e-9)
+    if overlap.all(axis=1).any():
+        raise ValueError(f'Padded footprint at {spawn} overlaps the lab map. '
+                         'Choose a clear spawn_x, spawn_y and spawn_yaw.')

@@ -1,28 +1,28 @@
 # Nav2 parameters for the holonomic FLOW base.
 # The map file itself is supplied to navigation_launch.py with the `map` argument.
 
+localization_scan:
+  ros__parameters:
+    wall_tolerance: 0.15
+    min_wall_hits: 8
+
 amcl:
   ros__parameters:
-    # Low noise for the nearly exact Gazebo mecanum odometry. Wider noise
-    # let unmapped obstacles pull the limited-FOV camera estimate off the map.
-    # Re-estimate these noise coefficients before using real base odometry.
-    alpha1: 0.002
-    alpha2: 0.0005
-    alpha3: 0.002
-    alpha4: 0.0005
-    alpha5: 0.0005
+    # Simulation only. Keep the particle spread small during wheel/gyro
+    # prediction when few static walls are visible to the forward camera.
+    alpha1: 0.0002
+    alpha2: 0.00005
+    alpha3: 0.0002
+    alpha4: 0.00005
+    alpha5: 0.00005
     base_frame_id: base_footprint
     global_frame_id: map
     odom_frame_id: odom
     robot_model_type: nav2_amcl::OmniMotionModel
+    # Camera launches override this with scan_localization. Additive scoring
+    # limits the influence of a few matching endpoints on an unmapped object.
     scan_topic: scan
-    # Combine the valid camera beams as probabilities, ignoring missing returns.
-    # Frequent updates constrain heading before drift changes the planned path.
-    laser_model_type: likelihood_field_prob
-    do_beamskip: true
-    beam_skip_distance: 0.5
-    beam_skip_threshold: 0.3
-    beam_skip_error_threshold: 0.9
+    laser_model_type: likelihood_field
     laser_max_range: 100.0
     laser_min_range: -1.0
     max_beams: 90
@@ -87,7 +87,7 @@ controller_server:
       batch_size: 1000
       iteration_count: 1
       vx_std: 0.25
-      vy_std: 0.12
+      vy_std: 0.18
       wz_std: 0.35
       vx_max: 0.63
       vx_min: -0.10
@@ -118,8 +118,11 @@ controller_server:
       CostCritic:
         enabled: true
         cost_power: 1
-        cost_weight: 3.81
-        critical_cost: 300.0
+        cost_weight: 6.0
+        # At the current inflation settings, costs >= 100 start about 0.60 m
+        # from a marked cell. Penalize close passes before footprint contact.
+        near_collision_cost: 100
+        critical_cost: 400.0
         consider_footprint: true
         collision_cost: 1000000.0
         near_goal_distance: 0.5
@@ -169,13 +172,13 @@ controller_server:
       ForwardTravelCritic:
         enabled: true
         cost_weight: 60.0
-        avoidance_weight: 4.0
+        avoidance_weight: 2.0
         forward_half_angle: 0.261799
-        obstacle_lookahead: 1.5
+        obstacle_lookahead: 1.90
         alignment_tolerance: 0.5
-        # Probe beyond the padded camera front and across the transverse rail.
-        robot_half_length: 0.32
-        robot_half_width: 0.425
+        # Probe beyond the padded front and across both folded arms.
+        robot_half_length: 0.36
+        robot_half_width: 0.48
 
 local_costmap:
   local_costmap:
@@ -188,8 +191,8 @@ local_costmap:
       width: 4
       height: 4
       resolution: 0.05
-      # Conservatively includes the Y rail overhang and its forward camera.
-      footprint: "[[0.30, 0.375], [0.30, -0.375], [-0.27, -0.375], [-0.27, 0.375]]"
+      # Conservatively includes the folded arms, carriage and deck camera.
+      footprint: "[[0.34, 0.38], [0.34, -0.38], [-0.28, -0.38], [-0.28, 0.38]]"
       footprint_padding: 0.02
       # Holonomic travel also needs mapped obstacles outside the camera FOV.
       plugins: [static_layer, obstacle_layer, inflation_layer]
@@ -197,7 +200,7 @@ local_costmap:
         plugin: nav2_costmap_2d::StaticLayer
         map_subscribe_transient_local: true
       obstacle_layer:
-        plugin: nav2_costmap_2d::ObstacleLayer
+        plugin: robot_costmap_plugins::ObservedObstacleLayer
         enabled: true
         observation_sources: scan
         scan:
@@ -208,7 +211,7 @@ local_costmap:
           inf_is_valid: false
           data_type: LaserScan
           raytrace_max_range: 12.0
-          raytrace_min_range: 0.12
+          raytrace_min_range: 0.25
           obstacle_max_range: 10.0
           obstacle_min_range: 0.12
       inflation_layer:
@@ -220,14 +223,14 @@ local_costmap:
 global_costmap:
   global_costmap:
     ros__parameters:
-      update_frequency: 1.0
+      update_frequency: 2.0
       publish_frequency: 1.0
       global_frame: map
       robot_base_frame: base_link
       resolution: 0.05
       track_unknown_space: true
-      # Conservatively includes the Y rail overhang and its forward camera.
-      footprint: "[[0.30, 0.375], [0.30, -0.375], [-0.27, -0.375], [-0.27, 0.375]]"
+      # Conservatively includes the folded arms, carriage and deck camera.
+      footprint: "[[0.34, 0.38], [0.34, -0.38], [-0.28, -0.38], [-0.28, 0.38]]"
       footprint_padding: 0.02
       # Keep the static maze and camera-derived scan obstacles, then add a graded
       # clearance cost around them so the global planner prefers corridor
@@ -237,7 +240,7 @@ global_costmap:
         plugin: nav2_costmap_2d::StaticLayer
         map_subscribe_transient_local: true
       obstacle_layer:
-        plugin: nav2_costmap_2d::ObstacleLayer
+        plugin: robot_costmap_plugins::ObservedObstacleLayer
         enabled: true
         observation_sources: scan
         scan:
@@ -248,7 +251,7 @@ global_costmap:
           inf_is_valid: false
           data_type: LaserScan
           raytrace_max_range: 12.0
-          raytrace_min_range: 0.12
+          raytrace_min_range: 0.25
           obstacle_max_range: 10.0
           obstacle_min_range: 0.12
       inflation_layer:

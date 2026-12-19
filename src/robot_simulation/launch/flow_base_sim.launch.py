@@ -21,7 +21,7 @@ from launch_ros.actions import Node
 from robot_simulation.graphics_configuration import graphics_environment
 from robot_simulation.sensor_configuration import (
     CAMERA_POSE_ARGUMENTS, configure_sensor_world, DEPTH_TOPIC, IMU_TOPIC,
-    INFO_TOPIC, POINTS_TOPIC, sensor_launch_arguments,
+    INFO_TOPIC, POINTS_TOPIC, RAIL_COMMAND_TOPIC, sensor_launch_arguments,
 )
 import xacro
 
@@ -67,6 +67,9 @@ def _launch_simulation(context):
     if gui not in ('true', 'false'):
         raise ValueError('gui must be true or false')
     gz_args = '-r ' if gui == 'true' else '-r -s '
+    gui_config = LaunchConfiguration('gz_gui_config').perform(context)
+    if gui == 'true' and gui_config:
+        gz_args += '--gui-config ' + shlex.quote(gui_config) + ' '
     if gui == 'false' and (sensor == 'lidar' or camera_backend == 'render'):
         gz_args += '--headless-rendering '
     # Bind time to this world, even when another Gazebo process owns /clock.
@@ -92,6 +95,16 @@ def _launch_simulation(context):
         ('/model/flow_base/cmd_vel', '/cmd_vel'),
         ('/model/flow_base/odometry', '/wheel/odometry/raw' if use_imu else '/odom'),
     ]
+    if ET.parse(configured_world).find(".//joint[@name='linear_rail']") is not None:
+        # Joint coordinates: 0 is the exported travel pose. The rail controller
+        # converts between these and the driver's 0-to-stroke metres.
+        state_topic = f'/world/{world_name}/model/flow_base/joint_state'
+        bridge_arguments.extend([
+            state_topic + '@sensor_msgs/msg/JointState[gz.msgs.Model',
+            RAIL_COMMAND_TOPIC + '@std_msgs/msg/Float64]gz.msgs.Double',
+        ])
+        remappings.extend([(state_topic, '/joint_states'),
+                           (RAIL_COMMAND_TOPIC, '/rail/joint_command')])
     if not use_imu:
         bridge_arguments.append('/model/flow_base/tf@tf2_msgs/msg/TFMessage[gz.msgs.Pose_V')
         remappings.append(('/model/flow_base/tf', '/tf'))
@@ -218,10 +231,9 @@ def _launch_simulation(context):
                 'transform_tolerance': 0.1,
                 'queue_size': 1,
                 # Heights relative to the level scan frame at Z=0.22 m:
-                # Keep obstacles 0.10 to 1.35 m above ground, including the
-                # rail's 1.275 m top and camera; reject the floor.
+                # The upright manipulation preview extends to 1.905 m.
                 'min_height': -0.12,
-                'max_height': 1.13,
+                'max_height': 1.78 if pose['robot_model'] == 'manipulation' else 1.53,
                 'angle_min': -half_fov,
                 # Small padding keeps a point exactly on the last bin edge
                 # inside the converter's allocated ranges array.
@@ -260,5 +272,6 @@ def generate_launch_description():
             default_value=os.path.join(simulation_share, 'worlds', 'flow_base.sdf'),
             description='SDF world file to load in Gazebo.',
         ),
+        DeclareLaunchArgument('gz_gui_config', default_value=''),
         OpaqueFunction(function=_launch_simulation),
     ])

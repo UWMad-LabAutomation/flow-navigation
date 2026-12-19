@@ -1,0 +1,5 @@
+<library path="observed_obstacle_layer">
+  <class type="robot_costmap_plugins::ObservedObstacleLayer" base_class_type="nav2_costmap_2d::Layer">
+    <description>Require repeated measured free rays before removing a scan obstacle.</description>
+  </class>
+</library>

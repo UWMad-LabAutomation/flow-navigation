@@ -1,22 +1,36 @@
 # FLOW Navigation
 
 ROS 2 Jazzy navigation for the I2RT LinearBot FLOW holonomic base, developed in
-Gazebo Harmonic with RViz. The current simulation combines **Smac Hybrid A***
+Gazebo Harmonic with RViz. The simulation combines **Hybrid A*** or **Omni lattice**
 global planning, **MPPI Omni** local control, a CPU approximation of an Orbbec
 Gemini 335L depth camera, and wheel/IMU state estimation.
 
-**Current status:** the model now uses the supplied 0.54 m square base and
-0.75 m arm rail along Y at 1.25 m height, with +X forward. Earlier controlled planning and obstacle-avoidance
-demonstrations passed with the previous model and camera profile. Physical
-geometry calibration, complete hardware bringup, SLAM integration and YAM-arm
-integration remain future work. Long-maze planning and
-full real-time simulation are not established.
+**Current status** — With the local lab-twin import, Gazebo and RViz show the
+LinearBot with two folded YAM arms, grippers and lift in a fixed travel pose.
+A [short simulated navigation goal](Progress_Reports/lab_twin_2026-12-18/README.md)
+passed with the deck-mounted Gemini. Articulation, measured powered-caster
+physics, hardware bringup and SLAM remain future work. Long-maze reliability
+and full real-time simulation are still open.
+
+**Rail and handoff (2026-12-19, simulation only)** — Navigation now owns the base,
+rail and arm posture by default and hands them to manipulation only from a docked
+stop. The vertical rail moves in simulation at up to 0.10 m/s with swept-height
+clearance checks, and the planner keeps its heading through the tight mill-bench
+gap. See [the rail section](src/robot_navigation/README.md#vertical-rail-travel-and-handoff)
+and the [evidence](Progress_Reports/rail_travel_2026-12-19/README.md). These checks
+were headless; the hardware rail and the unified robot API are not connected.
 
 ## Run the simulation
 
 The development environment is Ubuntu 24.04 / WSL2, ROS 2 Jazzy, Gazebo Harmonic
 and Python 3.12. Install ROS/Gazebo and the colcon/rosdep tools before using the
 commands below. These instructions run on the development PC, not the robot.
+
+For the detailed model, run `python3 src/robot_description/scripts/import_lab_twin.py`
+from the workspace root **before building**. It requires authenticated GitHub
+CLI read access to the private lab-twin repository, NumPy and SciPy.
+The [import instructions](src/robot_description/README.md) explain the local
+assets. Without them, the default launch uses simplified geometry.
 
 For a new checkout:
 
@@ -26,6 +40,8 @@ cd ~/robot_ws
 source /opt/ros/jazzy/setup.bash
 rosdep update
 rosdep install --from-paths src --ignore-src -r -y --rosdistro jazzy
+# Optional with lab access before building
+# python3 src/robot_description/scripts/import_lab_twin.py
 colcon build --symlink-install
 source install/setup.bash
 ```
@@ -37,6 +53,27 @@ installing it with pip does not install ROS, Gazebo or their system dependencies
 The default CPU camera plugin is built by colcon. The workspace's `colcon.meta`
 builds the cloud-to-scan converter in Release mode.
 
+### Rolling mill lab
+
+From a sourced workspace with the private lab assets installed, run
+
+```bash
+ros2 launch robot_navigation lab_sim.py
+```
+
+This opens Gazebo and RViz, loads the full 2-Hi mill room as a static scene,
+initializes AMCL and waits for a **Nav2 Goal**. It defaults to software GL,
+Omni planning, a 10 Hz CPU camera and IMU fusion. The map uses 5 cm cells.
+The detailed Omni camera profile checks the deck, lift and folded arms at
+different heights. See the [simulated turn at the mill](Progress_Reports/height_navigation_2026-12-18/README.md)
+for the tested pose and limitations.
+
+For new checkouts, run `python3 src/robot_simulation/scripts/import_lab_scene.py`
+before building. See [lab setup and example poses](src/robot_navigation/README.md#rolling-mill-lab)
+and [Gazebo test results](Progress_Reports/lab_sim_2026-12-18/README.md).
+
+### Generated maze
+
 Launch a random maze with both interfaces visible:
 
 ```bash
@@ -46,10 +83,14 @@ ros2 launch robot_navigation maze_navigation_launch.py \
 ```
 
 The launch prints the generated map/world paths, seed and spawn position.
-In RViz, use **2D Pose Estimate** at the reported spawn, matching its heading,
-then use **Nav2 Goal**. The standard maze spawn is `(-22.5, 22.5)` with yaw zero
-(facing map +X). Start with a nearby goal in the open corridor. IMU fusion does
-not remove AMCL's initial-pose requirement.
+The maze launch initializes AMCL at the generated spawn with yaw zero.
+Wait for navigation and localization to become active in RViz, then use
+**Nav2 Goal**. Use **2D Pose Estimate** for manual correction or for a custom
+world launched without a known initial pose.
+
+For lateral corridor entry, add `planner:=omni` and set a goal beside the
+robot with the goal arrow pointing in the robot's current heading. Both
+planners keep the 5 cm grid. See [sideways planning and camera limits](src/robot_navigation/README.md#sideways-corridor-entry).
 
 Add `seed:=42` to reproduce a maze. Stop the previous launch with **Ctrl+C**
 before launching another in the same ROS domain. Keep `gui:=true` for world
@@ -62,6 +103,7 @@ robot does not need Gazebo rendering.
 
 | Package / launch file | Purpose |
 | --- | --- |
+| `robot_navigation lab_sim.py` | Static rolling mill lab, matched 5 cm map and automatic localization. Uses Omni planning and software GL by default. |
 | `robot_navigation maze_navigation_launch.py` | Generated maze, matching map, Gazebo, CPU camera/scan pipeline, IMU/EKF, AMCL, Nav2 and RViz. Normal interactive simulation. |
 | `robot_navigation navigation_launch.py` | Same navigation stack with a supplied matching `world:=...` and `map:=...`. |
 | `robot_simulation flow_base_sim.launch.py` | Gazebo base, sensors, bridges and state estimation without Nav2. |
@@ -85,13 +127,14 @@ scaffold.
 
 ```text
 Gazebo collision geometry -> CPU camera rays -> /camera/depth/points
-  -> camera_to_scan -> /scan -> AMCL and Nav2 obstacle layers
+  -> camera_to_scan -> /scan -> Nav2 obstacle layers and collision monitor
+  /scan + static map + scan-time TF -> localization_scan -> /scan_localization
 
 Wheel velocities + camera gyro -> EKF -> /odom and odom -> base_footprint
-Saved/generated map + /scan -> AMCL -> map -> odom
+Saved/generated map + /scan_localization -> AMCL -> map -> odom
 Robot description -> robot_state_publisher -> fixed robot/sensor transforms
 
-Smac Hybrid A* -> global path -> MPPI Omni -> velocity smoother
+Hybrid A* or Omni planner -> global path -> MPPI Omni -> velocity smoother
   -> total translation speed limiter -> collision monitor -> /cmd_vel
   -> Gazebo FLOW base
 ```
@@ -111,40 +154,48 @@ The [Nav2 configuration](src/robot_navigation/config/nav2_flow_params.yaml)
 uses:
 
 - **Smac Hybrid A*** with forward Dubins motion, 72 heading bins, a 0.4 m
-  minimum path radius and the rectangular robot footprint. Hybrid A* plans
-  heading-aware curved routes; pure sideways global paths are not configured.
+  minimum path radius and the rectangular robot footprint by default.
+- **Omni planning** with `planner:=omni` checks the padded footprint along a
+  direct sidestep and uses the Smac Omni lattice for other routes. The
+  [controller overlay](src/robot_navigation/config/nav2_omni.yaml) disables
+  forward-facing scoring and sets MPPI forward and lateral limits to 0.20 m/s.
 - **MPPI Omni** with 1,000 candidate trajectories and 48 steps of 0.05 s,
-  giving a 2.4 s prediction horizon. Forward and sideways translation limits
+  giving a 2.4 s prediction horizon. Default forward and sideways limits
   are 0.63 m/s, reverse is limited to 0.10 m/s, and yaw to 0.8 rad/s.
 - A final **0.63 m/s combined translation limit**, including diagonals.
   Obstacles, acceleration limits and goal approach can require slower travel.
 - A [forward-travel critic](src/robot_mppi_critics/README.md) that favors facing
   the route on clear paths while permitting lateral avoidance/corrections.
-  Recovery trees use clearing, waiting and slow backup without Spin recovery.
+  Recovery keeps obstacle marks, waits and allows a bounded slow backup.
+  The height-aware lab profile uses wait and replan only.
+  Both costmaps require two consecutive measured free crossings to clear
+  a previous scan mark. Hidden marks can persist until observed again.
 
 ### Robot geometry and Gemini 335L camera
 
-The base is 0.54 x 0.54 m in X/Y. A fixed 0.10 x 0.75 x 0.05 m rail runs
-along Y, centered at `(0.20, 0, 1.25)` m. Its front face is 2 cm behind the
-base front. A user-selected 0.20 x 0.15 x 0.945 m upright at
-`(0.15, 0, 0.7525)` m connects the base to the rail with their front faces flush.
-The existing 0.20 m base height, 0.08 m clearance, 80 kg mass and simplified
-wheel dynamics remain provisional. The upright dimensions are a modeling choice;
-upper-structure masses and
-YAM arms are not modeled. The URDF and Gazebo share chassis, upright and rail
-collision geometry. Gazebo keeps the camera enclosure visual-only to avoid
-rays hitting their own housing. Nav2 conservatively encloses the base, rail and camera with
-X=-0.27 to +0.30 m and Y=+/-0.375 m, plus 0.02 m footprint padding.
+Use `robot_model:=lab_twin` to require the detailed import or
+`robot_model:=simple` for the original box geometry. The default `auto`
+selects the import when installed. Both options use the same deck camera.
+The detailed base mesh spans about 0.545 × 0.515 m, slightly different from
+the supplied 0.54 m square plan. The simulation retains provisional wheel
+contacts, aggregate 80 kg mass and drive dynamics. The arms and lift stay fixed.
+Outside the height-aware lab profile, Nav2 encloses the complete travel pose with X from -0.28 to +0.34 m and
+Y from -0.38 to +0.38 m, plus 0.02 m padding per edge. The locally shortened
+arm-base plates span 0.76 m with the original arm positions. The padded
+footprint is 0.66 m long and 0.80 m wide. For a previous import, regenerate
+with `python3 src/robot_description/scripts/import_lab_twin.py --offline`
+before rebuilding so the meshes match these bounds.
 
-The intended sensor is one forward-facing rail-mounted Gemini 335L. Camera
+Only the forward Gemini 335L provides navigation depth. The D405 models
+have no navigation sensors or publishers. Camera
 mode uses only camera-derived `/scan`; no LiDAR runs in the default configuration.
 
 | Setting | Default |
 | --- | --- |
 | Depth field of view | 90 degrees horizontal / 65 degrees vertical |
 | Optical depth limits | 0.25-6.0 m, using the manufacturer's ideal range as simulation clipping policy |
-| Mount reference | Provisional `(0.275, 0, 1.25)` m, 2.5 cm ahead of the rail's front face to keep its view clear |
-| Pitch | Automatic downward pitch, about 18.98 degrees, targeting ground 1 m beyond the base's front edge |
+| Mount reference | Provisional `(0.3075, 0, 0.3205)` m on the deck, front flush with the carriage |
+| Pitch | Auto selects level at this height. The lower view edge meets the floor at X ≈ 0.81 m |
 | CPU sampling | 80 x 45 rays; independent of depth image resolution |
 | Requested camera rate | 30 Hz simulation time by default; the interactive command above requests 10 Hz |
 | Physical/rendered image profile | 1280 x 800 at a requested 30 FPS |
@@ -163,7 +214,7 @@ sparse rays and ideal surfaces do not reproduce all stereo noise, holes,
 lighting effects or thin-object detections.
 
 The converter transforms points into a level scan frame at Z=0.22 m and keeps
-points 0.10-1.35 m above the ground to include rail-height obstacles. Missing
+points 0.10-1.75 m above the ground for the folded travel pose. Missing
 returns remain unknown. One forward camera leaves side/rear blind spots during
 holonomic motion.
 
@@ -178,7 +229,11 @@ is retained only as a legacy simulation option.
 
 ## Completed demonstrations
 
-The [latest rail-update report](Progress_Reports/rail_update_2026-11-09/README.md)
+The [December 18 maze test](Progress_Reports/maze_obstacles_2026-12-18/README.md)
+recreated two unmapped cylinders in seed 4230490790. The robot passed both
+and retained their marks through a separate blocked-corridor recovery.
+
+The [November rail-update report](Progress_Reports/rail_update_2026-11-09/README.md)
 records the corrected rail orientation, upright and camera placement. The
 [first November 9 model-update report](Progress_Reports/model_update_2026-11-09/README.md)
 contains checks of the earlier rail geometry and does not validate this correction.
@@ -189,6 +244,7 @@ not validate its navigation behavior or physical hardware.
 
 | Demonstration | Result | Evidence |
 | --- | --- | --- |
+| Sideways approach and obstacle clearing | A 5 cm grid, a heading-preserving approach and a moving-box costmap check in Gazebo. | [Test details](Progress_Reports/sideways_2026-12-18/README.md) |
 | Hybrid A* start/goal cases | Four planned paths passed interpolated footprint checks in a custom Gazebo obstacle map. Screenshots are actual RViz captures; the robot was not driven from each virtual start. | [Cases and screenshots](Progress_Reports/path_planning_evidence_2026-11-01/README.md) |
 | Visible holonomic navigation | Three planning queries and three navigation goals passed with an inserted obstacle. Peak command speed 0.63 m/s, peak lateral command 0.1059 m/s, measured lateral travel 0.488 m. Sole `/scan` publisher: `camera_to_scan`. | [Summary](Progress_Reports/holonomic_navigation_2026-11-01/validation_summary.json), [motion plot](Progress_Reports/holonomic_navigation_2026-11-01/paths_and_navigation.png) |
 | IMU/EKF simulation accuracy | Timestamp-matched 24.035 s physics check: maximum EKF position error 9.03 mm and heading error 0.116 degrees. Configured simulation noise, not hardware calibration. | [Accuracy data](Progress_Reports/forward_navigation_2026-10-28/imu_accuracy_summary.json) |
@@ -214,7 +270,7 @@ as the record rather than treating it as the normal navigation launcher.
 - **Long-maze search:** the current 1,000,000-iteration / 5 s Hybrid A* budget
   has been exhausted on long winding mazes. A visually nearby goal may require
   a large detour. Small-room success does not establish arbitrary-maze success.
-- **Localization and timing:** AMCL still needs an initial pose; map alignment,
+- **Localization and timing:** The maze supplies AMCL’s initial pose. Map alignment,
   scan freshness and TF timestamps require checking. Startup/reset TF warnings
   are separate from a global planner exhausting its search budget.
 - **Throughput:** requested sensor rates and robot speeds use simulation time.
@@ -246,7 +302,7 @@ values remain provisional.
    and the FLOW CAN bridge. Validate the real robot before treating simulation
    tuning as hardware calibration. The target sensing contract remains
    Gemini 335L -> Orbbec ROS driver -> PointCloud2 -> camera_to_scan -> `/scan` -> Nav2.
-5. **Add rail motion and YAM arms later.** Extend the fixed rail/upright with
+5. **Articulate the lift and YAM arms.** Extend the fixed travel geometry with
    measured geometry, joints,
    collisions and configuration-dependent sensor transforms. Account for the
    arm/rail envelope and mass distribution, then implement navigation and
@@ -263,7 +319,9 @@ resources remain available for vision/manipulation and the chosen SLAM system.
 | [robot_description](src/robot_description/README.md) | Simplified FLOW Xacro, camera and robot frames |
 | [robot_simulation](src/robot_simulation/README.md) | Gazebo world, mazes, sensor configuration, bridges, WSL graphics selection and checks |
 | [robot_cpu_camera](src/robot_cpu_camera/README.md) | C++ physics-ray camera plugin |
-| [robot_navigation](src/robot_navigation/README.md) | Nav2 parameters, behavior trees, velocity limiter and navigation checker |
+| [robot_navigation](src/robot_navigation/README.md) | Nav2 parameters, behavior trees, velocity limiter, navigation checker, rail controller, docks and handoff |
+| [robot_costmap_plugins](src/robot_costmap_plugins) | Measured-ray obstacle clearing, height-aware checked paths that follow the lift, and heading-holding turns |
+| [robot_rail_interfaces](src/robot_rail_interfaces/README.md) | Rail state, motion, dock and navigation/manipulation handoff interfaces |
 | [robot_mppi_critics](src/robot_mppi_critics/README.md) | Forward-travel preference for MPPI |
 | [robot_state_estimation](src/robot_state_estimation/README.md) | Wheel/gyro EKF configuration, launch and accuracy checks |
 | [third_party](src/third_party/README.md) | Vendored pointcloud_to_laserscan 2.0.2 |

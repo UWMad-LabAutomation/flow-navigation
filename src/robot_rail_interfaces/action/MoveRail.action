@@ -1,0 +1,12 @@
+# Move the rail so the top of the arm-mount beam (the lab-twin rail-holder box) is
+# position_m metres above the floor. Reachable range: 0.562 to 1.542 m in the lab model.
+float64 position_m
+# Fraction of the configured maximum speed, in (0, 1]. 0 selects 1.
+float64 speed_scale
+---
+bool success
+string message
+float64 final_position_m
+---
+float64 position_m
+float64 velocity_mps

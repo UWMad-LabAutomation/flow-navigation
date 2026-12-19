@@ -1,0 +1,29 @@
+# Named poses where the rail may travel. Coordinates are map X, Y (metres) and yaw
+# (radians). These come from the validated navigation goals in README.md. They are not
+# measured docking positions for the mill; replace them once the real sample-feeding
+# poses are known. Tolerances are the stop error accepted before the rail moves.
+# rail_range is [low, high]: beam-top heights above the floor (m) that must be clear of
+# obstacles at the dock; omit it to require the whole 1.0 m stroke.
+docks:
+  mill_center:
+    x: 0.0
+    y: -0.85
+    yaw: 1.5707963267948966
+    position_tolerance: 0.08
+    yaw_tolerance: 0.08
+  drive_end:
+    x: 0.65
+    y: -0.85
+    yaw: 1.5707963267948966
+    position_tolerance: 0.08
+    yaw_tolerance: 0.08  # dock1: in front of the mill feed table. PLACEHOLDER POSE (same as mill_center): the real
+  # pose is not known yet. The robot drives here with the rail at transit_height_m (default
+  # the travel pose, beam top 1.302 m, the only height the navigation runs were validated
+  # at), then lowers to rail_height_m, the beam top 0.88 m above the floor.
+  dock1:
+    x: 0.0
+    y: -0.85
+    yaw: 1.5707963267948966
+    position_tolerance: 0.08
+    yaw_tolerance: 0.08
+    rail_height_m: 0.88

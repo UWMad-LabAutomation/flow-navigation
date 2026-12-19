@@ -40,8 +40,9 @@ def rotate(point, rpy):
 
 @pytest.fixture(scope='module')
 def robot():
-    """Use the actual default robot description."""
-    return ET.fromstring(xacro.process_file(str(DESCRIPTION)).toxml())
+    """Check the box fallback even when private assets are installed."""
+    xml = xacro.process_file(str(DESCRIPTION), mappings={'robot_model': 'simple'})
+    return ET.fromstring(xml.toxml())
 
 
 @pytest.fixture(scope='module')
@@ -103,7 +104,7 @@ def test_urdf_and_gazebo_boxes_have_same_ground_geometry(robot, backend):
         assert frame_pose[:3] == pytest.approx(center)
         assert frame_pose[3:] == [0, 0, 0]
         for kind in ('visual', 'collision'):
-            body = chassis.find(f"{kind}[@name='{name}']")
+            body = chassis.find(f"{kind}[@name='{name}_{kind}']")
             pose = body.find('pose')
             assert pose.get('relative_to') == name
             assert numbers(pose.text) == [0, 0, 0, 0, 0, 0]
@@ -166,9 +167,9 @@ def test_wheel_collisions_fit_footprint_and_match_drive(navigation_parameters):
 def test_costmaps_contain_base_rail_support_and_pitched_camera(robot, navigation_parameters):
     """Both costmaps must protect upper-body overhang without relying on padding."""
     local = footprint_bounds(navigation_parameters, 'local_costmap')
-    assert local == pytest.approx((-0.27, 0.30, -0.375, 0.375))
+    assert local == pytest.approx((-0.28, 0.34, -0.38, 0.38))
     assert footprint_bounds(navigation_parameters, 'global_costmap') == local
-    for name in ('base_link', 'rail_support_link', 'arm_rail_link', 'camera_link'):
+    for name in ('base_link', 'rail_support_link', 'arm_rail_link', 'camera_shelf', 'camera_link'):
         body = robot.find(f"link[@name='{name}']/collision")
         size = numbers(body.find('geometry/box').get('size'))
         geometry_origin = body.find('origin')
@@ -194,7 +195,7 @@ def test_default_camera_frustum_clears_structure_and_uses_tf_pose(robot):
     plugin = model.find("plugin[@name='robot_cpu_camera::CpuCamera']")
     mount = robot.find("joint[@name='base_link_to_camera_link']/origin")
     position, orientation = numbers(mount.get('xyz')), numbers(mount.get('rpy'))
-    assert position == pytest.approx([0.275, 0, 1.25])
+    assert position == pytest.approx([0.3075, 0, 0.3205])
     assert orientation[0] == 0 and orientation[2] == 0
     camera_frame = model.find("frame[@name='camera_link']/pose")
     assert camera_frame.get('relative_to') == 'navigation_base'
@@ -217,4 +218,101 @@ def test_default_camera_frustum_clears_structure_and_uses_tf_pose(robot):
         assert ray[0] > 0
     lower_ray = rotate((1, 0, -math.tan(half_vfov)), orientation)
     ground_x = position[0] - position[2] * lower_ray[0] / lower_ray[2]
-    assert ground_x == pytest.approx(0.54 / 2 + 1.0)
+    assert orientation[1] == 0
+    assert ground_x == pytest.approx(0.811, abs=.001)
+    shelf, size = box_pose(robot, 'camera_shelf')
+    assert shelf[2] + size[2] / 2 == pytest.approx(position[2] - 0.029 / 2)
+    assert position[2] - (shelf[0] + size[0] / 2 - position[0]) * math.tan(
+        half_vfov) > shelf[2] + size[2] / 2
+
+
+@pytest.mark.skipif(not (DESCRIPTION.parent / 'lab_twin/travel.xacro').exists(),
+                    reason='Private lab-twin assets not imported')
+def test_travel_model(navigation_parameters):
+    """Check the installed meshes, camera clearance and Gazebo travel collisions."""
+    import numpy as np
+
+    description = xacro.process_file(str(DESCRIPTION)).toxml()
+    robot = ET.fromstring(description)
+    base = robot.find("link[@name='base_link']")
+    model = ET.parse(configure_sensor_world(
+        WORLD, description, 'camera', imu_enabled=True)).find("world/model[@name='flow_base']")
+    chassis = model.find("link[@name='base_link']")
+    carriage = robot.find("link[@name='rail_carriage']")
+    rail = model.find("link[@name='rail_carriage']")
+    assert len(base.findall('visual/geometry/mesh')) + len(
+        carriage.findall('visual/geometry/mesh')) == 32
+    # The rail carries the holder, arms and head; the joint is zero at travel pose.
+    joint = model.find("joint[@name='linear_rail']")
+    assert (joint.get('type'), joint.findtext('parent'), joint.findtext('child')) == (
+        'prismatic', 'base_link', 'rail_carriage')
+    limits = {t: float(joint.findtext(f'axis/limit/{t}'))
+              for t in ('lower', 'upper', 'velocity')}
+    assert limits == pytest.approx({'lower': -0.75, 'upper': 0.25, 'velocity': 0.10})
+    assert numbers(joint.findtext('axis/xyz')) == [0, 0, 1]
+    assert float(rail.findtext('inertial/mass')) == pytest.approx(21.19462)
+    assert len(model.findall("plugin[@name='gz::sim::systems::JointPositionController']")) == 1
+    assert 'linear_lift_holder_0' in {v.get('name') for v in carriage.findall('visual')}
+    assert 'base_0' in {v.get('name') for v in base.findall('visual')}
+    assert [s.get('type') for s in model.iter('sensor')] == ['imu']
+    assert len(model.findall("plugin[@name='robot_cpu_camera::CpuCamera']")) == 1
+    assert len(model.findall("plugin[@name='gz::sim::systems::MecanumDrive']")) == 1
+    assert len(chassis.findall('collision')) + len(rail.findall('collision')) == 25
+    names = [e.get('name') for e in (*chassis, *rail) if e.get('name')]
+    assert len(set(names)) == len(names)
+    rear, front, right, left = footprint_bounds(navigation_parameters, 'local_costmap')
+    camera, size = box_pose(robot, 'camera_link')
+    assert camera == pytest.approx([0.3075, 0, 0.3205])
+    for visual in (*base.findall('visual'), *carriage.findall('visual')):
+        name = visual.get('name')
+        owner = chassis if visual in list(base) else rail
+        item = owner.find(f"visual[@name='{name}_visual']")
+        assert item.find('pose').get('relative_to') == 'navigation_base'
+        pose = numbers(item.findtext('pose'))
+        assert pose == numbers(visual.find('origin').get('xyz')) + numbers(
+            visual.find('origin').get('rpy'))
+        uri = item.findtext('geometry/mesh/uri')
+        if uri:
+            triangles = np.fromfile(Path(uri.removeprefix('file://')),
+                                    dtype='(3,)<f4,(3,3)<f4,<u2', offset=84)
+            points = triangles['f1'].reshape(-1, 3)
+        else:
+            half = np.array(numbers(item.findtext('geometry/box/size'))) / 2
+            points = np.array(list(itertools.product((-1, 1), repeat=3))) * half
+        rotation = np.array([rotate(axis, pose[3:]) for axis in np.eye(3)])
+        vertices = points @ rotation + pose[:3]
+        low, high = vertices.min(axis=0), vertices.max(axis=0)
+        assert rear <= low[0] < high[0] <= front
+        assert right <= low[1] < high[1] <= left
+        assert high[2] <= 1.75
+        if name.startswith('motor'):
+            continue
+        box = owner.find(f"collision[@name='{name}_collision']")
+        assert numbers(box.findtext('pose'))[:3] == pytest.approx((low + high) / 2, abs=1e-7)
+        assert numbers(box.findtext('geometry/box/size')) == pytest.approx(high - low, abs=1e-7)
+        if name == 'left_base_0':
+            assert high[1] == pytest.approx(0.38, abs=1e-6)
+            assert low[1] == pytest.approx(0.20550, abs=1e-6)
+        if name == 'right_base_0':
+            assert low[1] == pytest.approx(-0.38, abs=1e-6)
+            assert high[1] == pytest.approx(-0.20450, abs=1e-6)
+        if name == 'left_link1_0':
+            # The folded arms keep the original 610 mm joint spacing.
+            other = carriage.find("visual[@name='right_link1_0']/origin")
+            first = carriage.find("visual[@name='left_link1_0']/origin")
+            spacing = numbers(first.get('xyz'))[1] - numbers(other.get('xyz'))[1]
+            assert spacing == pytest.approx(.61)
+        if name == 'linear_lift_holder_0':
+            assert high[0] == pytest.approx(camera[0] + size[0] / 2, abs=.0001)
+        if high[0] > camera[0]:
+            assert low[2] > camera[2] + (high[0] - camera[0]) * math.tan(math.radians(32.5))
+
+
+def test_auto_without_private_assets(tmp_path):
+    """A checkout without lab-twin access must still load the simple model."""
+    standalone = tmp_path / DESCRIPTION.name
+    standalone.write_bytes(DESCRIPTION.read_bytes())
+    robot = ET.fromstring(xacro.process_file(str(standalone)).toxml())
+    assert robot.find("link[@name='arm_rail_link']") is not None
+    assert not robot.findall('.//mesh')
+    assert box_pose(robot, 'camera_link')[0] == pytest.approx([0.3075, 0, 0.3205])

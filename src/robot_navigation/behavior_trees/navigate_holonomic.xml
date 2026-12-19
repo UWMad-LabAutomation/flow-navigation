@@ -2,36 +2,38 @@
 <!-- Adapted from Nav2's Apache-2.0 replan-on-invalid-path recovery tree. -->
 <root BTCPP_format="4" main_tree_to_execute="MainTree">
   <BehaviorTree ID="MainTree">
-    <RecoveryNode number_of_retries="6" name="NavigateRecovery">
-      <PipelineSequence>
-        <ControllerSelector selected_controller="{selected_controller}" default_controller="FollowPath" topic_name="controller_selector"/>
-        <PlannerSelector selected_planner="{selected_planner}" default_planner="GridBased" topic_name="planner_selector"/>
-        <RateController hz="1.0">
-          <RecoveryNode number_of_retries="1" name="PlanRecovery">
+    <RecoveryNode number_of_retries="2" name="NavigateRecovery">
+      <Sequence>
+        <!-- A failed controller must get a fresh plan after recovery. -->
+        <Script code="need_plan:=true"/>
+        <PipelineSequence>
+          <ControllerSelector selected_controller="{selected_controller}" default_controller="FollowPath" topic_name="controller_selector"/>
+          <PlannerSelector selected_planner="{selected_planner}" default_planner="GridBased" topic_name="planner_selector"/>
+          <RateController hz="2.0">
             <Fallback>
               <ReactiveSequence>
                 <Inverter><GlobalUpdatedGoal/></Inverter>
+                <ScriptCondition code="!need_plan"/>
                 <IsPathValid path="{path}"/>
               </ReactiveSequence>
-              <ComputePathToPose goal="{goal}" path="{path}" planner_id="{selected_planner}" error_code_id="{compute_path_error_code}"/>
+              <Sequence>
+                <ComputePathToPose goal="{goal}" path="{path}" planner_id="{selected_planner}" error_code_id="{compute_path_error_code}"/>
+                <Script code="need_plan:=false"/>
+              </Sequence>
             </Fallback>
-            <ClearEntireCostmap service_name="global_costmap/clear_entirely_global_costmap"/>
-          </RecoveryNode>
-        </RateController>
-        <RecoveryNode number_of_retries="1" name="ControlRecovery">
+          </RateController>
           <FollowPath path="{path}" controller_id="{selected_controller}" error_code_id="{follow_path_error_code}"/>
-          <ClearEntireCostmap service_name="local_costmap/clear_entirely_local_costmap"/>
-        </RecoveryNode>
-      </PipelineSequence>
+        </PipelineSequence>
+      </Sequence>
+      <!-- Keep marks outside the camera view. Only observed free rays clear them. -->
       <ReactiveFallback>
         <GoalUpdated/>
         <RoundRobin>
-          <Sequence>
-            <ClearEntireCostmap service_name="local_costmap/clear_entirely_local_costmap"/>
-            <ClearEntireCostmap service_name="global_costmap/clear_entirely_global_costmap"/>
-          </Sequence>
           <Wait wait_duration="2.0"/>
-          <BackUp backup_dist="0.30" backup_speed="0.10"/>
+          <Sequence>
+            <BackUp backup_dist="0.30" backup_speed="0.10"/>
+            <Wait wait_duration="1.0"/>
+          </Sequence>
         </RoundRobin>
       </ReactiveFallback>
     </RecoveryNode>

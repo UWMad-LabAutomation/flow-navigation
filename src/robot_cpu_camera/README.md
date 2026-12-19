@@ -52,7 +52,7 @@ matching, illumination, material effects, USB latency, noise, or depth holes.
 The planned hardware path uses the Orbbec driver and its calibrated frames,
 followed by `PointCloud2 -> camera_to_scan -> /scan -> Nav2`; physical bringup
 is not implemented here. See the [Gemini 335L specifications](https://store.orbbec.com/products/gemini-335l)
-and [robot geometry](../robot_description/README.md) for the rail mount.
+and [robot geometry](../robot_description/README.md) for the deck mount.
 
 Validation:
 

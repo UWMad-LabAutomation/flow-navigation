@@ -32,6 +32,17 @@ class PlanarVelocityLimiter(Node):
         if not all(math.isfinite(v) and v > 0 for v in (
                 self.max_speed, self.max_yaw_rate, self.timeout)):
             raise ValueError('Velocity limits and command_timeout must be finite and positive')
+        # The lab launch gates on /robot_mode so the base holds still unless
+        # navigation owns the robot (during manipulation and handoffs).
+        self.gated = self.declare_parameter('gate_on_mode', False, fixed).value
+        self.mode = 'NAVIGATION'
+        if self.gated:
+            from rclpy.qos import DurabilityPolicy, QoSProfile, ReliabilityPolicy
+            from robot_rail_interfaces.msg import RobotMode
+            self.create_subscription(
+                RobotMode, '/robot_mode', lambda m: setattr(self, 'mode', m.mode),
+                QoSProfile(depth=1, durability=DurabilityPolicy.TRANSIENT_LOCAL,
+                           reliability=ReliabilityPolicy.RELIABLE))
         self.last_command = None
         self.publisher = self.create_publisher(Twist, 'cmd_vel_limited', 1)
         self.subscription = self.create_subscription(
@@ -44,6 +55,8 @@ class PlanarVelocityLimiter(Node):
         result.linear.x, result.linear.y, result.angular.z = limit_velocity(
             command.linear.x, command.linear.y, command.angular.z,
             self.max_speed, self.max_yaw_rate)
+        if self.gated and self.mode != 'NAVIGATION':
+            result = Twist()
         self.last_command = self.get_clock().now()
         self.publisher.publish(result)
 

@@ -8,19 +8,21 @@ from pathlib import Path
 import tempfile
 import xml.etree.ElementTree as ET
 
+from ament_index_python.packages import get_package_share_directory
 from launch.actions import DeclareLaunchArgument
 from launch.substitutions import LaunchConfiguration
 
 
 SENSOR_ARGUMENTS = {
+    'robot_model': ('auto', 'Select auto, lab_twin, manipulation or simple fixed geometry.'),
     'sensor': ('camera', 'Gazebo sensing source: camera or legacy lidar.'),
     'use_imu': ('true', 'Fuse camera gyro with wheel odometry; false uses raw wheel odometry.'),
     'camera_backend': ('cpu', 'Camera simulation: cpu ray casting or rendered depth.'),
     'camera_ray_width': ('80', 'CPU camera horizontal ray samples (not image resolution).'),
     'camera_ray_height': ('45', 'CPU camera vertical ray samples (not image resolution).'),
-    'camera_x': ('0.275', 'Nominal depth reference X; just ahead of the rail front face.'),
+    'camera_x': ('0.3075', 'Camera center X with housing front flush to the carriage.'),
     'camera_y': ('0.0', 'Camera reference Y offset in metres.'),
-    'camera_z': ('1.25', 'Camera reference height in metres; fixed rail mount.'),
+    'camera_z': ('0.3205', 'Camera center height in metres on the FLOW deck.'),
     'camera_roll': ('0.0', 'Camera mount roll in radians.'),
     'camera_pitch': ('auto', 'Downward pitch in radians, or auto for ground coverage.'),
     'camera_yaw': ('0.0', 'Camera mount yaw in radians; zero faces +X.'),
@@ -35,7 +37,7 @@ SENSOR_ARGUMENTS = {
     'gui': ('true', 'Open Gazebo GUI; false uses headless rendering.'),
 }
 CAMERA_POSE_ARGUMENTS = (
-    'camera_x', 'camera_y', 'camera_z',
+    'robot_model', 'camera_x', 'camera_y', 'camera_z',
     'camera_roll', 'camera_pitch', 'camera_yaw',
     'camera_hfov', 'camera_vfov', 'camera_ground_distance',
     'camera_image_width', 'camera_image_height',
@@ -44,6 +46,7 @@ DEPTH_TOPIC = '/model/flow_base/camera/depth/image_raw'
 INFO_TOPIC = '/model/flow_base/camera/depth/camera_info'
 POINTS_TOPIC = DEPTH_TOPIC + '/points'
 IMU_TOPIC = '/model/flow_base/camera/imu'
+RAIL_COMMAND_TOPIC = '/model/flow_base/rail/cmd_pos'
 
 
 def sensor_launch_arguments():
@@ -51,7 +54,9 @@ def sensor_launch_arguments():
     return [
         DeclareLaunchArgument(
             name, default_value=default, description=description,
-            **({'choices': ['lidar', 'camera']} if name == 'sensor' else
+            **({'choices': ['auto', 'lab_twin', 'simple', 'manipulation']}
+               if name == 'robot_model' else
+               {'choices': ['lidar', 'camera']} if name == 'sensor' else
                {'choices': ['cpu', 'render']} if name == 'camera_backend' else {}))
         for name, (default, description) in SENSOR_ARGUMENTS.items()
     ]
@@ -99,6 +104,101 @@ def _finite_cpu_floor(world):
     geometry = collision.find('geometry')
     geometry.remove(plane)
     ET.SubElement(ET.SubElement(geometry, 'box'), 'size').text = f'{size[0]} {size[1]} 0.2'
+
+
+def _copy_geometry(target, source_link, share):
+    """Copy URDF visuals and collisions into an SDF link, posed from navigation_base."""
+    for kind in ('visual', 'collision'):
+        for source in source_link.findall(kind):
+            item = ET.SubElement(target, kind, name=source.get('name') + '_' + kind)
+            origin = source.find('origin')
+            ET.SubElement(item, 'pose', relative_to='navigation_base').text = (
+                origin.get('xyz') + ' ' + origin.get('rpy'))
+            geometry = ET.SubElement(item, 'geometry')
+            mesh = source.find('geometry/mesh')
+            if mesh is None:
+                ET.SubElement(ET.SubElement(geometry, 'box'), 'size').text = (
+                    source.find('geometry/box').get('size'))
+            else:
+                path = share / mesh.get('filename').removeprefix('package://robot_description/')
+                if not path.is_file():
+                    raise FileNotFoundError(path)
+                shape = ET.SubElement(geometry, 'mesh')
+                ET.SubElement(shape, 'uri').text = path.as_uri()
+                ET.SubElement(shape, 'scale').text = mesh.get('scale', '1 1 1')
+            if kind == 'visual':
+                material = ET.SubElement(item, 'material')
+                for tag in ('ambient', 'diffuse'):
+                    ET.SubElement(material, tag).text = source.find('material/color').get('rgba')
+
+
+def _apply_travel_geometry(model, chassis, base):
+    """Use URDF travel visuals and box collisions while retaining drive physics."""
+    share = Path(get_package_share_directory('robot_description'))
+    for link in model.findall('link'):
+        if link == chassis or link.get('name').endswith('_wheel'):
+            for visual in link.findall('visual'):
+                link.remove(visual)
+    chassis.remove(chassis.find('collision'))
+    _copy_geometry(chassis, base, share)
+
+
+def _apply_rail(model, robot, base_link='base_link'):
+    """
+    Add the lift-carried parts as a prismatic link with a position controller.
+
+    Joint position zero is the exported travel pose. Returns the joint limits
+    (lower, upper) in metres, or None when the description has no rail.
+    """
+    carriage = robot.find("link[@name='rail_carriage']")
+    joint = robot.find("joint[@name='linear_rail']")
+    if carriage is None or joint is None:
+        return None
+    limit = joint.find('limit')
+    lower, upper = float(limit.get('lower')), float(limit.get('upper'))
+    effort, speed = float(limit.get('effort')), float(limit.get('velocity'))
+    if not (math.isfinite(lower + upper + effort + speed) and lower < 0 < upper
+            and effort > 0 and speed > 0):
+        raise ValueError('linear_rail needs finite limits around the exported pose')
+    share = Path(get_package_share_directory('robot_description'))
+    link = ET.SubElement(model, 'link', name='rail_carriage')
+    ET.SubElement(link, 'pose', relative_to='navigation_base').text = '0 0 0 0 0 0'
+    inertial = carriage.find('inertial')
+    values = inertial.find('inertia').attrib
+    mass = ET.SubElement(ET.SubElement(link, 'inertial'), 'mass')
+    mass.text = inertial.find('mass').get('value')
+    body = link.find('inertial')
+    ET.SubElement(body, 'pose').text = inertial.find('origin').get('xyz') + ' 0 0 0'
+    tensor = ET.SubElement(body, 'inertia')
+    for key in ('ixx', 'ixy', 'ixz', 'iyy', 'iyz', 'izz'):
+        ET.SubElement(tensor, key).text = values[key]
+    _copy_geometry(link, carriage, share)
+    sdf_joint = ET.SubElement(model, 'joint', name='linear_rail', type='prismatic')
+    ET.SubElement(sdf_joint, 'parent').text = base_link
+    ET.SubElement(sdf_joint, 'child').text = 'rail_carriage'
+    axis = ET.SubElement(sdf_joint, 'axis')
+    ET.SubElement(axis, 'xyz').text = '0 0 1'
+    sdf_limit = ET.SubElement(axis, 'limit')
+    for tag, value in (('lower', lower), ('upper', upper), ('effort', effort),
+                       ('velocity', speed)):
+        ET.SubElement(sdf_limit, tag).text = str(value)
+    ET.SubElement(ET.SubElement(axis, 'dynamics'), 'damping').text = '50'
+    # A force controller holds the 21 kg carriage against gravity; the
+    # integral term removes the sag that proportional control alone leaves.
+    controller = ET.SubElement(
+        model, 'plugin', filename='gz-sim-joint-position-controller-system',
+        name='gz::sim::systems::JointPositionController')
+    for tag, value in (('joint_name', 'linear_rail'), ('topic', RAIL_COMMAND_TOPIC),
+                       ('initial_position', 0.0),
+                       ('p_gain', 8000), ('i_gain', 2000), ('d_gain', 600),
+                       ('i_max', 300), ('i_min', -300),
+                       ('cmd_max', effort), ('cmd_min', -effort)):
+        ET.SubElement(controller, tag).text = str(value)
+    state = ET.SubElement(
+        model, 'plugin', filename='gz-sim-joint-state-publisher-system',
+        name='gz::sim::systems::JointStatePublisher')
+    ET.SubElement(state, 'joint_name').text = 'linear_rail'
+    return lower, upper
 
 
 def configure_sensor_world(world_path, robot_description, sensor,
@@ -158,10 +258,14 @@ def configure_sensor_world(world_path, robot_description, sensor,
         model, 'frame', name='navigation_base', attached_to='base_link')
     ET.SubElement(navigation_frame, 'pose', relative_to='__model__').text = (
         f'0 0 {-wheel_radius} 0 0 0')
-    # Reuse URDF upper-body geometry so RViz and both sensing backends agree.
-    # These fixed boxes belong to the existing chassis; no unmeasured masses
-    # or separate dynamic links are introduced.
-    for link_name in ('rail_support_link', 'arm_rail_link'):
+    base = robot.find("link[@name='base_link']")
+    boxes = ['camera_shelf']
+    if base.find('visual/geometry/mesh') is not None:
+        _apply_travel_geometry(model, chassis, base)
+        _apply_rail(model, robot)
+    else:
+        boxes.extend(['rail_support_link', 'arm_rail_link'])
+    for link_name in boxes:
         link = robot.find(f"link[@name='{link_name}']")
         joint = robot.find(f"joint[@name='base_link_to_{link_name}']/origin")
         if link is None or joint is None:
@@ -170,8 +274,12 @@ def configure_sensor_world(world_path, robot_description, sensor,
         ET.SubElement(frame, 'pose', relative_to='navigation_base').text = (
             joint.get('xyz') + ' ' + joint.get('rpy'))
         for kind in ('visual', 'collision'):
+            # The shelf and housing sit at the ray origin. Keep both visual-only
+            # in Gazebo to avoid near-field Bullet ray artifacts.
+            if link_name == 'camera_shelf' and kind == 'collision':
+                continue
             source = link.find(kind)
-            target = ET.SubElement(chassis, kind, name=link_name)
+            target = ET.SubElement(chassis, kind, name=link_name + '_' + kind)
             origin = source.find('origin')
             ET.SubElement(target, 'pose', relative_to=link_name).text = (
                 origin.get('xyz') + ' ' + origin.get('rpy'))

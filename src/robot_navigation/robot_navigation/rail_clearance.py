@@ -1,0 +1,98 @@
+# Copyright 2026 Zach Gaier
+# Licensed under the Apache License, Version 2.0.
+
+"""Check whether the vertical rail can move, using the lab height map the planner uses."""
+
+import math
+
+import numpy as np
+
+
+class RailClearance:
+    """Oriented-box tests between the robot's components and the lab, over lift heights."""
+
+    def __init__(self, path):
+        """Load the file written by lab_heights.configure (same one the C++ planner reads)."""
+        tokens = open(path).read().split()
+        pos = 0
+
+        def take(count):
+            nonlocal pos
+            values = tokens[pos:pos + count]
+            if len(values) != count:
+                raise ValueError('Truncated lab height map')
+            pos += count
+            return values
+
+        self.width, self.height = int(take(1)[0]), int(take(1)[0])
+        self.origin = np.array(take(2), float)
+        count = int(take(1)[0])
+        self.q_min, self.q_max = (float(v) for v in take(2))
+        if not (self.width > 0 and self.height > 0 and count > 0
+                and self.q_min <= 0 <= self.q_max):
+            raise ValueError('Invalid lab height map header')
+        self.components = []
+        for _ in range(count):
+            name = take(1)[0]
+            x, y, hx, hy, z0, z1 = (float(v) for v in take(6))
+            moving, size = int(take(1)[0]), int(take(1)[0])
+            names, boxes = [], np.empty((size, 6))
+            for k in range(size):
+                names.append(take(1)[0])
+                boxes[k] = [float(v) for v in take(6)]
+            self.components.append({
+                'name': name, 'center': np.array([x, y]), 'half': np.array([hx, hy]),
+                'z': (z0, z1), 'moving': bool(moving), 'names': names, 'boxes': boxes})
+        self.masks = np.array(take(self.width * self.height), int).reshape(
+            self.height, self.width)
+        self._live = np.empty((0, 4))
+
+    def set_live(self, lethal):
+        """Treat lethal cells over statically free space as obstacles at every height."""
+        lethal = np.asarray(lethal, bool)
+        if lethal.shape != self.masks.shape:
+            raise ValueError('Live obstacle grid does not match the lab map')
+        j, i = np.nonzero(lethal & (self.masks == 0))
+        centers = self.origin + (np.column_stack((i, j)) + .5) * .05
+        self._live = np.column_stack((centers, np.full((len(i), 2), .025)))
+
+    def blocked(self, x, y, yaw, q0, q1=None):
+        """Return why the pose is blocked for any lift position in [q0, q1], else None."""
+        q1 = q0 if q1 is None else q1
+        if not all(map(math.isfinite, (x, y, yaw, q0, q1))):
+            return 'non-finite pose or lift position'
+        q0, q1 = sorted((float(np.clip(q0, self.q_min, self.q_max)),
+                         float(np.clip(q1, self.q_min, self.q_max))))
+        c, s = math.cos(yaw), math.sin(yaw)
+        rotation = np.array([[c, -s], [s, c]])
+        for part in self.components:
+            lift = part['moving']
+            z0 = part['z'][0] + (q0 if lift else 0.)
+            z1 = part['z'][1] + (q1 if lift else 0.)
+            center = np.array([x, y]) + rotation @ part['center']
+            reach = abs(rotation) @ part['half']
+            low, high = center - reach, center + reach
+            top = self.origin + [self.width * .05, self.height * .05]
+            if (low < self.origin).any() or (high > top).any():
+                return f"{part['name']} outside map"
+            boxes = part['boxes']
+            solid = boxes[(boxes[:, 4] <= z1) & (boxes[:, 5] >= z0)][:, :4]
+            names = np.array(part['names'])[(boxes[:, 4] <= z1) & (boxes[:, 5] >= z0)]
+            for group, label in ((solid, names), (self._live, None)):
+                if not len(group):
+                    continue
+                delta = group[:, :2] - center
+                half = group[:, 2:]
+                world = (abs(delta) <= reach + half).all(axis=1)
+                local = (abs(delta @ rotation) <= part['half'] + half @ abs(rotation)).all(axis=1)
+                hits = np.flatnonzero(world & local)
+                if hits.size:
+                    return f"{part['name']} intersects " + (
+                        label[hits[0]] if label is not None else 'a live obstacle')
+        return None
+
+    def rail_sweep_blocked(self, x, y, yaw, p0=None, p1=None, position_at_zero=0.):
+        """Check vertical travel between two stroke positions (metres), full stroke by default."""
+        q0 = self.q_min if p0 is None else p0 - position_at_zero
+        q1 = self.q_max if p1 is None else p1 - position_at_zero
+        return self.blocked(x, y, yaw, min(q0, q1), max(q0, q1))

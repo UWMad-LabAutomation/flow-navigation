@@ -152,7 +152,7 @@ def test_cpu_camera_preserves_world_and_removes_rendered_sensors(tmp_path):
     assert plugin.findtext('width') == '80'
     assert plugin.findtext('height') == '45'
     assert plugin.findtext('update_rate') == '20'
-    assert [float(v) for v in plugin.findtext('pose').split()] == [0.275, 0, 1.42, 0, 0.3, 0]
+    assert [float(v) for v in plugin.findtext('pose').split()] == [0.3075, 0, 1.42, 0, 0.3, 0]
     assert math.degrees(float(plugin.findtext('hfov'))) == pytest.approx(90)
     assert math.degrees(float(plugin.findtext('vfov'))) == pytest.approx(65)
     assert float(plugin.findtext('near')) == 0.25

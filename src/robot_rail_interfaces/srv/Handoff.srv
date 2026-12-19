@@ -1,0 +1,9 @@
+# Transfer ownership of the rail and arms. Navigation grants MANIPULATION only
+# when stopped at a dock with the rail idle and its travel clear. A request for
+# NAVIGATION must state that the arms are back in the stowed travel pose; no
+# arm joint state is observed here.
+string to
+bool arms_stowed
+---
+bool accepted
+string message

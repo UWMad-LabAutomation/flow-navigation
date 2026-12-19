@@ -5,20 +5,60 @@ Gazebo's `MecanumDrive` system as a first holonomic approximation of the
 powered-caster base. It accepts forward velocity, lateral velocity, and yaw
 rate commands.
 
-The source SDF base now matches the supplied 0.54 x 0.54 m X/Y dimensions.
-It retains a provisional 0.20 m body height, 0.08 m ground clearance and
-80 kg base mass. Approximate wheel centers are X/Y=+/-0.19 m with 0.08 m
-radius. The world generator copies the fixed upright and 0.10 x 0.75 x 0.05 m
-rail from the URDF. The rail is centered at `(0.20, 0, 1.25)` m with its length
-along Y; +X remains forward. Its front face is 2 cm behind the base front.
-The user-selected upright is 0.20 x 0.15 x 0.945 m, centered at
-`(0.15, 0, 0.7525)` m, connecting base top Z=0.28 m to rail bottom Z=1.225 m
-with the front faces flush. Its dimensions are a modeling choice, not measured
-hardware. Upper-structure masses, elevator motion
-and YAM arms are not modeled. The camera enclosure is visual-only in Gazebo
-to avoid rays hitting their own housing; Nav2's footprint still encloses it.
-Chassis, upright and rail collision shapes match the URDF. This geometry update is not physical dynamics
-validation; see [robot_description](../robot_description/README.md).
+The [local lab-twin import](../robot_description/README.md) supplies fixed
+travel geometry for the base, lift, folded arms, grippers and passive D405s.
+`robot_model:=auto` uses those meshes when available. `lab_twin` requires
+them and `simple` selects the original box model. The generated world uses
+URDF visuals and collision boxes while the SDF retains its provisional
+80 kg dynamics and wheel contacts at X/Y=±0.19 m with radius 0.08 m.
+The Gemini enclosure and shelf are visual-only in Gazebo to avoid self-hits.
+
+## Rolling mill room
+
+The standalone lab launch needs read access to the private `lab-twin`
+repository for a one-time import. From a new checkout with GitHub CLI
+authenticated, run the following commands. Skip the first importer if the
+detailed robot is already installed or use the simplified fallback.
+
+```bash
+cd ~/robot_ws
+source /opt/ros/jazzy/setup.bash
+python3 src/robot_description/scripts/import_lab_twin.py
+python3 src/robot_simulation/scripts/import_lab_scene.py
+colcon build --symlink-install
+source install/setup.bash
+ros2 launch robot_navigation lab_sim.py
+```
+
+The [scene importer](scripts/import_lab_scene.py) checks the pinned Git
+tree and downloads the archive only when assets are missing. It writes only
+verified files from `scenes/rolling_mill/urdf/` to the Git-ignored
+`worlds/lab_twin/` folder. Keep the private assets, installed copies and
+generated files local. Normal launches work offline.
+
+The [converter](robot_simulation/lab_scene.py) uses the 2-Hi machine and
+room URDF at zero joint positions. Drive, rolling and manipulation dynamics
+are outside this navigation scene. It reuses the room floor and FLOW wheel
+friction. The overhead view hides the ceiling and downlight visuals by
+default. Use `show_ceiling:=true` to restore them and move the view inside.
+All 1,570 original collision geometries contribute to the scene, including
+the floor. The 5 cm grid projects obstacles that extend above the floor and
+reach below 1.75 m. It encloses small features conservatively. The default
+physics model groups nearby small fittings into boxes only over occupied
+map cells. `full_collisions:=true` keeps each original shape separately
+at a higher CPU cost. The grouped model may change individual camera hits.
+Each launch prints its temporary SDF, occupancy map and view directory.
+See [navigation and test goals](../robot_navigation/README.md#rolling-mill-lab).
+
+## Rail joint in Gazebo
+
+With the lab-twin model the generated world has a `rail_carriage` link and a
+prismatic `linear_rail` joint under Gazebo's JointPositionController (PID with
+an integral term to hold the carriage against gravity) and JointStatePublisher.
+The launch bridges `/joint_states` and `/rail/joint_command` (joint metres,
+0 at the exported pose). The speed limit comes from the URDF; the navigation
+`rail_controller` supplies a ramped setpoint. The carriage adds 21.2 kg to the
+provisional 80 kg base. Peak measured speed in one 0.6 m move was 0.106 m/s.
 
 ## Launch
 
@@ -188,7 +228,7 @@ covariances on `/wheel/odometry`. A physics-based IMU at the camera mount feeds
 is needed for the IMU. See [state estimation](../robot_state_estimation/README.md).
 Only the selected sensing source runs. In camera mode, `camera_to_scan`
 transforms `/camera/depth/points` into the level `camera_scan_frame`, keeps
-points 0.10 to 1.35 m above the floor, and projects their XY distances into
+points 0.10 to 1.75 m above the floor, and projects their XY distances into
 a forward scan with 0.5-degree bins. The simulated lidar is disabled.
 The scan frame is at Z = 0.22 m for the existing AMCL/costmap/collision-monitor
 pipeline; it is a virtual projection plane, not the camera's physical height.
@@ -210,7 +250,7 @@ profile. FPS must be positive; FOVs must be between 0 and 180 degrees, image
 dimensions must be positive integers, and `0 < camera_near < camera_far`.
 The `/scan` period is set to `1 / camera_fps`, with a +/-45-degree default
 angular window and 0.25-6.0 m planar range limits. Clipping is in camera depth;
-scan ranges are horizontal distances after transforming the tilted cloud.
+scan ranges are horizontal distances after transforming the cloud.
 The requested rate is in simulation time; it does not guarantee 30 Hz of
 wall-clock throughput. Build from the
 workspace root to apply the scan converter's Release setting in `colcon.meta`.
@@ -224,29 +264,27 @@ simulator attitude. Its enclosure is 124 x 29 x 27 mm (width x height x depth).
 See the [official specifications](https://store.orbbec.com/products/gemini-335l)
 and [datasheet v1.6](https://www.orbbec.com/wp-content/uploads/2025/06/Gemini-330-series-Datasheet-V1.6.pdf).
 
-The default camera reference is **(0.275, 0, 1.25) m**, facing +X from
-2.5 cm ahead of the rail's front face. This standoff is provisional and keeps
-the rail out of view.
+The default camera reference is **(0.3075, 0, 0.3205) m**, facing +X from
+the FLOW deck with its front aligned to the outer carriage face.
 The centered enclosure/optical reference is approximate; hardware needs the
 left-IR optical origin and bracket transform from measurement/calibration.
 `camera_x`, `camera_y`, `camera_z`, `camera_roll`, `camera_pitch`, and
 `camera_yaw` update both Gazebo sensing and the URDF transforms. Position
 arguments are in metres and rotations in radians; positive pitch tilts down.
-`camera_pitch:=auto` is the default. It calculates about 18.98 degrees down
-at the default height, so the bottom of the view reaches the ground one metre
-beyond the 0.54 m-long base's front edge. `camera_ground_distance` changes
-that distance; changing height or vertical FOV recalculates the tilt. The automatic
+`camera_pitch:=auto` stays level at deck height. The lower edge of the view
+meets the ground at X≈0.811 m. At higher mounts auto pitch tilts down when
+needed to meet the `camera_ground_distance` target. The automatic
 calculation assumes zero roll/yaw and level ground. An explicit numeric
 `camera_pitch` overrides it. Camera pose overrides hold a fixed pose; they do
 not move or resize the fixed rail and do not animate elevator travel or tilt.
 They do not resize Nav2's fixed footprint either. Update that footprint if a
 changed camera position or orientation extends beyond the default envelope.
 Both FOVs are in degrees; `camera_near` and `camera_far` are in metres.
-For example, to make the Gemini 335L rail-mount profile explicit:
+For example, to make the Gemini 335L deck-mount profile explicit:
 
 ```bash
 ros2 launch robot_simulation flow_base_sim.launch.py \
-  sensor:=camera camera_hfov:=90 camera_vfov:=65 camera_x:=0.275 camera_z:=1.25 \
+  sensor:=camera camera_hfov:=90 camera_vfov:=65 camera_x:=0.3075 camera_z:=0.3205 \
   camera_image_width:=1280 camera_image_height:=800 camera_fps:=30 gui:=true
 ```
 
@@ -283,21 +321,21 @@ ros2 launch robot_navigation maze_navigation_launch.py
 
 Use `seed:=42` to reproduce a maze, or omit the seed for a new maze each run.
 The default 2.5 m corridors leave clearance for the revised fixed envelope
-(Nav2 X=-0.27 to +0.30 m, Y=+/-0.375 m plus 0.02 m padding) and inflation layer.
+(Nav2 X=-0.28 to +0.34 m, Y=+/-0.38 m plus 0.02 m padding) and inflation layer.
 Generated files are written to a unique directory under `/tmp` unless an
 explicit `output_dir` is supplied.
 
 The navigation and maze launch files forward the same sensor arguments.
-The tilted camera can see the default 0.5 m-high maze walls:
+The deck camera can see the default 0.5 m-high maze walls:
 
 ```bash
 ros2 launch robot_navigation maze_navigation_launch.py \
   sensor:=camera
 ```
 
-AMCL, costmaps, and the collision monitor now receive the camera-derived
-`/scan`. In RViz, set the initial pose at the generated start before sending
-a goal. Forward-view localization has less coverage than the old 360-degree
+Costmaps and the collision monitor use the full camera-derived `/scan`.
+AMCL uses the map-filtered `/scan_localization`. The maze launch sets the
+initial pose automatically. Forward-view localization has less coverage than the old 360-degree
 lidar and still needs scenario testing; backward/sideways motion has limited
 observability. Nav2 favors +X travel while allowing slow holonomic adjustments.
 

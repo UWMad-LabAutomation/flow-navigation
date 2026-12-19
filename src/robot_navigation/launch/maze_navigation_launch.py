@@ -31,13 +31,17 @@ def _generate_and_launch(context):
     else:
         output_dir = Path('/tmp') / f'flow_maze_run_{time.time_ns()}'
 
+    resolution = float(LaunchConfiguration('resolution').perform(context))
+    if LaunchConfiguration('planner').perform(context) == 'omni' and resolution != 0.05:
+        raise ValueError('The installed Omni lattice requires a 0.05 m maze grid.')
+
     artifacts = generate_artifacts(
         template_world=Path(simulation_share) / 'worlds' / 'flow_base.sdf',
         output_dir=output_dir,
         width=int(LaunchConfiguration('width').perform(context)),
         height=int(LaunchConfiguration('height').perform(context)),
         cell_size=float(LaunchConfiguration('cell_size').perform(context)),
-        resolution=float(LaunchConfiguration('resolution').perform(context)),
+        resolution=resolution,
         wall_height=float(LaunchConfiguration('wall_height').perform(context)),
         seed=seed,
     )
@@ -47,6 +51,10 @@ def _generate_and_launch(context):
             os.path.join(navigation_share, 'launch', 'navigation_launch.py')),
         launch_arguments={
             'map': str(artifacts['map']),
+            'planner': LaunchConfiguration('planner'),
+            'set_initial_pose': 'true',
+            'initial_x': str(artifacts['start'][0]),
+            'initial_y': str(artifacts['start'][1]),
             'world': str(artifacts['world']),
             'use_rviz': LaunchConfiguration('use_rviz'),
             'use_sim_time': LaunchConfiguration('use_sim_time'),
@@ -68,6 +76,10 @@ def _generate_and_launch(context):
 def generate_launch_description():
     """Return a launch description for a generated maze navigation test."""
     return LaunchDescription(sensor_launch_arguments() + [
+        DeclareLaunchArgument(
+            'planner', default_value='hybrid', choices=['hybrid', 'omni'],
+            description='Forward Hybrid A* or 5 cm Omni lattice with lateral path tracking.',
+        ),
         DeclareLaunchArgument(
             'seed', default_value='',
             description='Optional integer seed. Empty generates a new maze.',

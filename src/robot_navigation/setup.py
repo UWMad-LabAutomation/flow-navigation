@@ -33,7 +33,11 @@ setup(
     },
     entry_points={
         'console_scripts': [
+            'dock_manager = robot_navigation.dock_manager:main',
+            'localization_scan = robot_navigation.localization_scan:main',
+            'mode_manager = robot_navigation.mode_manager:main',
             'planar_velocity_limiter = robot_navigation.planar_velocity_limiter:main',
+            'rail_controller = robot_navigation.rail_controller:main',
         ],
     },
 )

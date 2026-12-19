@@ -18,3 +18,10 @@ coverage.xml
 .idea/
 *.swp
 
+
+# Private lab-twin inputs and derived navigation model
+/src/robot_description/urdf/lab_twin/
+/Progress_Reports/lab_twin_2026-12-18/*.png
+
+# Local, pinned rolling-mill room and machine assets
+/src/robot_simulation/worlds/lab_twin/

@@ -44,7 +44,7 @@ def point(cloud, row, col):
 
 
 def check_floor(output, simulation, description):
-    """Reject false raised-floor hits with the default tilted, dynamic robot."""
+    """Reject false raised-floor hits with the default dynamic robot."""
     robot = xacro.process_file(str(description / 'urdf/flow_base.urdf.xacro')).toxml()
     mount = ET.fromstring(robot).find("joint[@name='base_link_to_camera_link']/origin")
     pitch = float(mount.get('rpy').split()[1])
@@ -77,7 +77,7 @@ def check_floor(output, simulation, description):
                             hits += 1
             assert hits > 100
             assert max_height_error < .005, max_height_error
-            print(f'PASS: tilted-camera floor height error <= {max_height_error:.6f} m; '
+            print(f'PASS: camera floor height error <= {max_height_error:.6f} m; '
                   'no floor points enter the obstacle height band', flush=True)
         finally:
             for sig in (signal.SIGINT, signal.SIGTERM, signal.SIGKILL):

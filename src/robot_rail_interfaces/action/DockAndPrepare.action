@@ -1,0 +1,11 @@
+# Drive to a named dock, check vertical travel is clear, set the rail height
+# and optionally hand the robot to manipulation.
+string dock
+# Beam-top height above the floor in metres, as in MoveRail. NaN keeps the rail where it is.
+float64 rail_position_m
+bool hand_off_to_manipulation
+---
+bool success
+string message
+---
+string stage

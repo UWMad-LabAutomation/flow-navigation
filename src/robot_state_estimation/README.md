@@ -6,8 +6,8 @@ Gemini 335L gyro into `/odom` and `odom -> base_footprint`. AMCL continues to pr
 An IMU improves short-term motion estimation; it cannot determine absolute map
 position or eliminate map-matching errors by itself. Gyro bias still accumulates.
 
-The filter uses all gyro axes and the sensor-to-base TF to account for the tilted
-camera. It uses no IMU orientation or linear acceleration. The Gemini 335L has no
+The filter uses all gyro axes and the sensor-to-base TF to account for the configured
+camera pose. It uses no IMU orientation or linear acceleration. The Gemini 335L has no
 absolute yaw reference, and elevator/arm acceleration must not move the base
 estimate. Wheel vy is measured, not constrained to zero. Sensor covariances must
 be calibrated on hardware; simulation fallback values are not hardware calibration.

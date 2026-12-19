@@ -5,10 +5,10 @@ import os
 
 from ament_index_python.packages import get_package_share_directory
 from launch import LaunchDescription
-from launch.actions import DeclareLaunchArgument, IncludeLaunchDescription
+from launch.actions import DeclareLaunchArgument, IncludeLaunchDescription, OpaqueFunction
 from launch.conditions import IfCondition
 from launch.launch_description_sources import PythonLaunchDescriptionSource
-from launch.substitutions import LaunchConfiguration
+from launch.substitutions import EqualsSubstitution, IfElseSubstitution, LaunchConfiguration
 from launch_ros.actions import Node
 from launch_ros.parameter_descriptions import ParameterValue
 
@@ -16,6 +16,41 @@ from robot_simulation.graphics_configuration import graphics_environment
 from robot_simulation.sensor_configuration import (
     sensor_launch_arguments, sensor_launch_configurations,
 )
+
+
+def _navigation_servers(context, common_parameters, tf_remappings):
+    """Switch planning and path tracking together, leaving the transit defaults intact."""
+    overrides = []
+    lattice = []
+    if LaunchConfiguration('planner').perform(context) == 'omni':
+        overrides.append(os.path.join(
+            get_package_share_directory('robot_navigation'), 'config', 'nav2_omni.yaml'))
+        primitives = os.path.join(
+            get_package_share_directory('nav2_smac_planner'), 'sample_primitives',
+            '5cm_resolution', '0.5m_turning_radius', 'omni', 'output.json')
+        if not os.path.isfile(primitives):
+            raise FileNotFoundError(f'Missing Nav2 Omni primitives at {primitives}')
+        lattice.append({'GridBased.lattice_filepath': primitives})
+
+    controller_server = Node(
+        package='nav2_controller',
+        executable='controller_server',
+        name='controller_server',
+        parameters=common_parameters + overrides,
+        remappings=tf_remappings + [('cmd_vel', 'cmd_vel_nav')],
+        output='screen',
+    )
+
+    planner_server = Node(
+        package='nav2_planner',
+        executable='planner_server',
+        name='planner_server',
+        parameters=common_parameters + overrides + lattice,
+        remappings=tf_remappings,
+        output='screen',
+    )
+
+    return [controller_server, planner_server]
 
 
 def generate_launch_description():
@@ -56,6 +91,7 @@ def generate_launch_description():
                 simulation_share, 'launch', 'flow_base_sim.launch.py')),
         launch_arguments={
             'world': world_file, **sensor_launch_configurations(),
+            'gz_gui_config': LaunchConfiguration('gz_gui_config'),
         }.items(),
     )
 
@@ -74,29 +110,29 @@ def generate_launch_description():
         output='screen',
     )
 
+    camera = EqualsSubstitution(LaunchConfiguration('sensor'), 'camera')
+    localization_scan = Node(
+        condition=IfCondition(camera),
+        package='robot_navigation',
+        executable='localization_scan',
+        name='localization_scan',
+        parameters=common_parameters,
+        output='screen',
+    )
+
     amcl = Node(
         package='nav2_amcl',
         executable='amcl',
         name='amcl',
-        parameters=common_parameters,
-        remappings=tf_remappings,
-        output='screen',
-    )
-
-    controller_server = Node(
-        package='nav2_controller',
-        executable='controller_server',
-        name='controller_server',
-        parameters=common_parameters,
-        remappings=tf_remappings + [('cmd_vel', 'cmd_vel_nav')],
-        output='screen',
-    )
-
-    planner_server = Node(
-        package='nav2_planner',
-        executable='planner_server',
-        name='planner_server',
-        parameters=common_parameters,
+        parameters=common_parameters + [{
+            'set_initial_pose': ParameterValue(LaunchConfiguration('set_initial_pose'),
+                                               value_type=bool),
+            'initial_pose.x': ParameterValue(LaunchConfiguration('initial_x'), value_type=float),
+            'initial_pose.y': ParameterValue(LaunchConfiguration('initial_y'), value_type=float),
+            'initial_pose.yaw': ParameterValue(LaunchConfiguration('initial_yaw'),
+                                               value_type=float),
+            'scan_topic': IfElseSubstitution(camera, 'scan_localization', 'scan'),
+        }],
         remappings=tf_remappings,
         output='screen',
     )
@@ -127,8 +163,7 @@ def generate_launch_description():
             # Keep a valid route instead of choosing a new one every second.
             # This tree still checks for blockage and retains Nav2 recoveries.
             'default_nav_to_pose_bt_xml': nav_to_pose_bt,
-            'default_nav_through_poses_bt_xml': os.path.join(
-                navigation_share, 'behavior_trees', 'navigate_through_poses_holonomic.xml'),
+            'default_nav_through_poses_bt_xml': LaunchConfiguration('nav_through_poses_bt'),
         }],
         remappings=tf_remappings,
         output='screen',
@@ -211,6 +246,10 @@ def generate_launch_description():
 
     return LaunchDescription(sensor_launch_arguments() + [
         DeclareLaunchArgument(
+            'planner', default_value='hybrid', choices=['hybrid', 'omni'],
+            description='Forward Hybrid A* or 5 cm Omni lattice with lateral path tracking.',
+        ),
+        DeclareLaunchArgument(
             'map',
             default_value=os.path.join(
                 nav2_share, 'maps', 'tb3_sandbox.yaml'),
@@ -227,6 +266,11 @@ def generate_launch_description():
             default_value=os.path.join(
                 simulation_share, 'worlds', 'flow_base.sdf'),
             description='SDF world file to load in Gazebo.',
+        ),
+        DeclareLaunchArgument(
+            'nav_through_poses_bt',
+            default_value=os.path.join(
+                navigation_share, 'behavior_trees', 'navigate_through_poses_holonomic.xml'),
         ),
         DeclareLaunchArgument(
             'nav_to_pose_bt',
@@ -252,11 +296,16 @@ def generate_launch_description():
                 navigation_share, 'config', 'flow_navigation.rviz'),
             description='RViz configuration file.',
         ),
+        DeclareLaunchArgument('set_initial_pose', default_value='false'),
+        DeclareLaunchArgument('initial_x', default_value='0.0'),
+        DeclareLaunchArgument('initial_y', default_value='0.0'),
+        DeclareLaunchArgument('initial_yaw', default_value='0.0'),
+        DeclareLaunchArgument('gz_gui_config', default_value=''),
         simulation,
         map_server,
+        localization_scan,
         amcl,
-        controller_server,
-        planner_server,
+        OpaqueFunction(function=_navigation_servers, args=[common_parameters, tf_remappings]),
         smoother_server,
         behavior_server,
         bt_navigator,

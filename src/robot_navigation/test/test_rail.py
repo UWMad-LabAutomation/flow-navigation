@@ -1,0 +1,129 @@
+# Copyright 2026 Zach Gaier
+# Licensed under the Apache License, Version 2.0.
+
+"""Test rail motion limits, lift-aware clearance and dock configuration."""
+
+import math
+from pathlib import Path
+
+import pytest
+from robot_navigation.mode_manager import dock_error, load_docks
+from robot_navigation.rail_clearance import RailClearance
+from robot_navigation.rail_motion import RailProfile
+
+
+NAV = Path(__file__).resolve().parents[1]
+
+
+def run(profile, dt=.05, limit=120.):
+    """Step a profile to rest and return peak speed, peak acceleration and duration."""
+    peak = accel = t = 0.
+    last = profile.velocity
+    while not profile.done and t < limit:
+        profile.step(dt)
+        peak = max(peak, abs(profile.velocity))
+        accel = max(accel, abs(profile.velocity - last) / dt)
+        last, t = profile.velocity, t + dt
+    return peak, accel, t
+
+
+def test_profile_respects_speed_and_acceleration_limits():
+    """The full stroke must never exceed 0.10 m/s or the acceleration limit."""
+    profile = RailProfile(0., .10, .05)
+    profile.go(1.0)
+    peak, accel, duration = run(profile)
+    assert peak == pytest.approx(.10, abs=1e-9)
+    assert accel <= .05 + 1e-9
+    assert profile.position == pytest.approx(1.0)
+    assert 10 < duration < 13  # ramp up and down plus cruise
+
+
+def test_short_move_and_speed_scale_and_stop():
+    """Short moves stay below the limit, the scale lowers it, and stop decelerates smoothly."""
+    short = RailProfile(.75, .10, .05)
+    short.go(.88)
+    peak, _, _ = run(short)
+    assert peak < .10
+    assert short.position == pytest.approx(.88)
+    slow = RailProfile(0., .10, .05)
+    slow.go(.5, .5)
+    assert run(slow)[0] == pytest.approx(.05, abs=1e-9)
+    moving = RailProfile(0., .10, .05)
+    moving.go(1.0)
+    for _ in range(100):
+        moving.step(.05)
+    moving.stop()
+    _, accel, _ = run(moving)
+    assert accel <= .05 + 1e-9
+    assert 0 < moving.position < 1.0
+    with pytest.raises(ValueError):
+        RailProfile(0., 0., .05)
+
+
+def write_map(path, sign_z):
+    """Write a 4 x 4 m lab with a rail-height sign over the origin."""
+    cells = ' '.join('0' for _ in range(80 * 80))
+    path.write_text(
+        '80 80 -2 -2 2 -0.75 0.25\n'
+        'Deck 0 0 .29 .29 0 .35 0 1\n'
+        'bench 1.0 0 .1 .1 0 .3\n'
+        f'Rail 0 0 .2 .3 1.1 1.3 1 1\nsign 0 0 .4 .4 {sign_z} {sign_z + .1}\n{cells}\n')
+
+
+def test_clearance_follows_lift_and_sweep(tmp_path):
+    """A sign above the carried rail blocks only the heights that reach it."""
+    write_map(tmp_path / 'map.txt', 1.5)
+    clear = RailClearance(tmp_path / 'map.txt')
+    assert clear.blocked(0, 0, 0, 0.) is None
+    assert clear.blocked(0, 0, 0, .15) is None
+    assert 'Rail intersects sign' == clear.blocked(0, 0, 0, .25)
+    assert clear.blocked(0, 0, 0, -.75) is None
+    assert 'sign' in clear.rail_sweep_blocked(0, 0, 0)
+    # Stroke positions: the exported pose is 0.75 m up.
+    assert clear.rail_sweep_blocked(0, 0, 0, .2, .9, position_at_zero=.75) is None
+    assert 'sign' in clear.rail_sweep_blocked(0, 0, 0, .75, 1.0, position_at_zero=.75)
+    assert clear.rail_sweep_blocked(1.5, 0, 0) is None
+    assert 'Deck intersects bench' == clear.blocked(.85, 0, 0, 0.)
+    assert 'outside map' in clear.blocked(1.95, 0, 0, 0.)
+    assert 'non-finite' in clear.blocked(math.nan, 0, 0, 0.)
+
+
+def test_clearance_live_obstacles(tmp_path):
+    """Lethal cells over free map block at every height, but not over mapped walls."""
+    write_map(tmp_path / 'map.txt', 3.0)
+    clear = RailClearance(tmp_path / 'map.txt')
+    lethal = [[False] * 80 for _ in range(80)]
+    lethal[40][50] = True  # x = 0.525, y = 0.025
+    clear.set_live(lethal)
+    assert clear.blocked(.5, 0, 0, 0.) is not None
+    assert clear.blocked(-.5, 0, 0, 0.) is None
+    with pytest.raises(ValueError):
+        clear.set_live([[False]])
+
+
+def test_dock_configuration_and_error():
+    """Docks load with tolerances and report wrapped yaw error."""
+    docks = load_docks(NAV / 'config/lab_docks.yaml')
+    center = docks['mill_center']
+    assert center['position_tolerance'] == pytest.approx(.08)
+    pose = (center['x'] + .03, center['y'] - .04, center['yaw'] + 2 * math.pi + .02)
+    error, yaw = dock_error(center, pose)
+    assert error == pytest.approx(.05)
+    assert yaw == pytest.approx(.02)
+
+
+def test_localization_spread_rejects_invalid_variance():
+    """Negative or missing covariance must look uncertain, never raise."""
+    from robot_navigation.mode_manager import spread
+    assert spread(.04) == pytest.approx(.2)
+    assert spread(-3.7e-14) == 0
+    assert spread(-.01) == math.inf
+    assert spread(math.nan) == math.inf
+
+
+def test_dock1_transit_and_drop_heights():
+    """dock1 drops to a 0.88 m beam top; transit comes from the launch default."""
+    docks = load_docks(NAV / 'config/lab_docks.yaml')
+    assert docks['dock1']['rail_height_m'] == pytest.approx(.88)
+    assert 'transit_height_m' not in docks['dock1']
+    assert 'rail_height_m' not in docks['mill_center']

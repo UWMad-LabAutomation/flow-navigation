@@ -64,7 +64,7 @@ def collides(x, y, angle, padding=0.02):
     """Check the oriented FLOW footprint against the known test rectangles."""
     c, s = math.cos(angle), math.sin(angle)
     # Match the Nav2 rectangle enclosing the base, rail, and forward camera.
-    front, rear, half_width = 0.30, 0.27, 0.375
+    front, rear, half_width = 0.34, 0.28, 0.38
     hx, hy = (front + rear) / 2 + padding, half_width + padding
     center_offset = (front - rear) / 2
     center_x, center_y = x + center_offset * c, y + center_offset * s
