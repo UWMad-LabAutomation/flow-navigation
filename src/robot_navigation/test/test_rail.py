@@ -65,7 +65,7 @@ def write_map(path, sign_z):
     cells = ' '.join('0' for _ in range(80 * 80))
     path.write_text(
         '80 80 -2 -2 2 -0.75 0.25\n'
-        'Deck 0 0 .29 .29 0 .35 0 1\n'
+        'Base 0 0 .29 .29 0 .35 0 1\n'
         'bench 1.0 0 .1 .1 0 .3\n'
         f'Rail 0 0 .2 .3 1.1 1.3 1 1\nsign 0 0 .4 .4 {sign_z} {sign_z + .1}\n{cells}\n')
 
@@ -83,7 +83,7 @@ def test_clearance_follows_lift_and_sweep(tmp_path):
     assert clear.rail_sweep_blocked(0, 0, 0, .2, .9, position_at_zero=.75) is None
     assert 'sign' in clear.rail_sweep_blocked(0, 0, 0, .75, 1.0, position_at_zero=.75)
     assert clear.rail_sweep_blocked(1.5, 0, 0) is None
-    assert 'Deck intersects bench' == clear.blocked(.85, 0, 0, 0.)
+    assert 'Base intersects bench' == clear.blocked(.85, 0, 0, 0.)
     assert 'outside map' in clear.blocked(1.95, 0, 0, 0.)
     assert 'non-finite' in clear.blocked(math.nan, 0, 0, 0.)
 

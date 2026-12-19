@@ -168,7 +168,6 @@ numpy==1.26.4
 oauthlib==3.2.2
 olefile==0.46
 osrf-pycommon==2.1.7
-package-name==0.0.0
 packaging==24.0
 pal-statistics==2.8.2
 pal-statistics-msgs==2.8.2
@@ -309,7 +308,6 @@ stereo-msgs==5.3.8
 sympy==1.12
 systemd-python==235
 teleop-twist-keyboard==2.4.1
-test-package==0.0.0
 tf2-geometry-msgs==0.36.22
 tf2-kdl==0.36.22
 tf2-msgs==0.36.22

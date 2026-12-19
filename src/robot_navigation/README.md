@@ -5,11 +5,10 @@ RViz. By default Smac Hybrid A* plans global paths and CPU-based MPPI in
 **Omni** mode follows them with forward-facing travel and lateral avoidance.
 Use `planner:=omni` for planned sideways travel.
 
-All simulation launch files default to `sensor:=camera camera_backend:=cpu` and forward
-camera pose, FOV, clipping, and ray-sampling arguments to Gazebo. CPU mode
+All simulation launch files forward camera pose, FOV, clipping and
+ray-sampling arguments to Gazebo. The simulated camera
 publishes a synthetic point cloud from physics ray casting and `/scan` projected
-from height-filtered camera points. No lidar or rendered camera sensor runs.
-Use `camera_backend:=render` for the optional depth-image/CameraInfo renderer.
+from height-filtered camera points. No rendered camera sensor runs.
 The planned physical pipeline uses the Gemini 335L's Orbbec driver; hardware
 bringup is not supplied by these simulation launches. See
 [the simulation README](../robot_simulation/README.md) for sensing limitations.
@@ -68,7 +67,7 @@ ros2 launch robot_navigation lab_sim.py
 ```
 
 The [lab launch](launch/lab_sim.py) sets `LIBGL_ALWAYS_SOFTWARE=1` for its
-processes and defaults to `planner:=omni sensor:=camera camera_backend:=cpu
+processes and defaults to `planner:=omni
 camera_fps:=10 use_imu:=true gui:=true use_rviz:=true`. To use the normal
 graphics selection instead, pass `software_gl:=0`. The stock maze defaults
 are unchanged.
@@ -128,7 +127,20 @@ waits and replans without backing up. The collision monitor also checks the
 live Gemini cloud by height. New scan obstacles in previously free cells
 block every height. In already occupied cells the planner retains the mapped
 height, so a newly added object on a table can be missed outside the live
-camera view. The simple model, Hybrid planner and lidar use the flat footprint.
+camera view. The simple model and Hybrid planner use the flat footprint.
+
+When the lattice path would clip the body and holding the heading does not help,
+the planner runs a last search over position and heading with the whole body
+checked at every move, so it can combine sideways slides and small turns. It
+prefers 4 cm of spare clearance and logs `Using the full-body fallback route`.
+It does not move the rail; it checks the rail at its current height.
+
+The obstacle layer adds a scan mark to the costmap only after it is seen in two
+scans in a row, and ignores marks in the cell beside an obstacle already in the
+map. This drops single bad returns from the simulated ray casting and walls
+shifted one cell by localization error. A new object therefore appears one
+costmap update later, and one within 5 cm of a mapped obstacle is not added. The
+collision monitor still reads the unfiltered scan and cloud.
 
 ### Open area
 
@@ -215,7 +227,7 @@ approaches. For example, after building and sourcing the workspace, run
 
 ```bash
 LIBGL_ALWAYS_SOFTWARE=1 ros2 launch robot_navigation maze_navigation_launch.py \
-  planner:=omni seed:=4230490790 sensor:=camera camera_backend:=cpu \
+  planner:=omni seed:=4230490790 \
   camera_fps:=10 use_imu:=true gui:=true use_rviz:=true
 ```
 
@@ -246,11 +258,10 @@ See the [simulation results](../../Progress_Reports/sideways_2026-12-18/README.m
 ## Localization, clearance and recovery
 
 The maze generator supplies the exact spawn X/Y and yaw zero to AMCL.
-Imported maps still require a known starting pose. In camera mode, the
+Imported maps still require a known starting pose. The
 `localization_scan` node projects each return into the static occupancy grid
 using TF at the original scan stamp. AMCL alone consumes `/scan_localization`.
-The costmaps, collision monitor and RViz keep the original `/scan`. Legacy
-lidar mode sends its scan directly to AMCL.
+The costmaps, collision monitor and RViz keep the original `/scan`.
 
 The filter keeps endpoints within a nominal 0.15 m of occupied map cells and
 rejects unknown cells. With fewer than eight matches, or after a short wait
@@ -301,23 +312,16 @@ colcon build --symlink-install
 source install/setup.bash
 ```
 
-The default CPU camera needs only the normal colcon build. The optional
-`camera_backend:=render` requires a separate renderer build to correct
-Harmonic's custom-intrinsics projection for the 90 x 65 degree Gemini 335L view; see
-[the simulation README](../robot_simulation/README.md#local-projection-correction).
+The CPU camera needs only the normal colcon build.
 
 Start navigation with an imported map. The YAML file must reference its image
 using a path that is valid from the machine running ROS, and the map should
-match the Gazebo environment.
+match the Gazebo environment. `map` is required.
 
 ```bash
 ros2 launch robot_navigation navigation_launch.py \
-  map:=/absolute/path/to/my_map.yaml
+  world:=/absolute/path/to/world.sdf map:=/absolute/path/to/my_map.yaml
 ```
-
-For a smoke test without a custom map, the launch file defaults to Nav2's
-`tb3_sandbox.yaml`; replace it with a map made from this robot's world before
-expecting AMCL to localize correctly.
 
 In RViz2:
 
@@ -367,7 +371,7 @@ For interactive use, keep Gazebo and RViz visible and request 10 Hz CPU sensing:
 
 ```bash
 ros2 launch robot_navigation maze_navigation_launch.py \
-  camera_backend:=cpu gui:=true use_rviz:=true camera_fps:=10
+  gui:=true use_rviz:=true camera_fps:=10
 ```
 
 `gui` defaults to true so you can insert obstacles. GPU-capable WSL launches
@@ -394,17 +398,7 @@ only to assess results. Outputs include `results.json`, `launch.log`, and
 does not establish full-maze reliability or safe travel through unseen obstacles.
 
 Add `--dynamic-obstacle` to insert an obstacle after the initial planning
-queries and first goal. The saved map is not changed. The October 28 configuration
-passed all three goals in this test, with 0.048-0.291 m actual endpoint errors
-and up to 0.413 m/s lateral commands. See the plots and JSON summaries in
-`Progress_Reports/holonomic_navigation_2026-10-28/`. A short maze goal also
-passed. The controller remains CPU-based; these results do not establish a
-full-speed guarantee in clutter or full-maze/hardware reliability.
-
-All October/November 1 results linked here used the previous geometry and
-D435i profile. They remain historical evidence and do not validate navigation
-with the revised base, rail, footprint and Gemini 335L camera mount.
-
+queries and first goal. The saved map is not changed.
 
 Verify clear-path startup, turning and forward motion with:
 
@@ -420,10 +414,27 @@ that the preference still permits obstacle avoidance. Both modes compare EKF
 odometry and AMCL map poses against timestamp-interpolated Gazebo truth.
 
 
-The recorded October 28 clear-start test passed two goals with 98.8-99.9% body-forward travel.
-The actual maze seed 1400869175 corner-start regression passed with 99.6%
-body-forward travel and the first 0.5 m entirely within the forward camera
-window. The inserted-obstacle course passed three goals while retaining lateral
-corrections. Evidence is in `Progress_Reports/forward_navigation_2026-10-28/`.
 A post-goal collision-monitor shutdown crash was observed with simultaneous
 SIGINT; the validator now deactivates Nav2 before stopping clock/TF.
+
+## Unknown-lab test (simulation only)
+
+```bash
+ros2 launch robot_navigation lab_sim.py slam:=true hallway:=true \
+  spawn_x:=-2.6 spawn_y:=0.9 spawn_yaw:=-1.5708
+```
+
+- `hallway:=true` replaces the lab door with a 1.5 m opening into a 1.5 m wide
+  hallway with four turns and a dead end.
+- `slam:=true` starts with an empty map. `slam_toolbox` builds a flat 2D grid from
+  the camera scan. Lab heights, rail control, docks and AMCL are off. The map
+  frame is the starting pose.
+- Scan matching is off (it drifted 0.65 m), so pose comes from wheel/gyro
+  odometry. This is optimistic compared with real SLAM.
+- Set goals in steps within or near what has been seen.
+- From the default spawn the robot turns into a cart it never saw. Use the spawn
+  above.
+
+The 1.5 m width has not been run. Headless runs on 2026-12-19 used a 1.0 m
+hallway: the robot touched walls while rotating, and the planner sometimes
+rejected its own pose, because its padded diagonal is 1.04 m.

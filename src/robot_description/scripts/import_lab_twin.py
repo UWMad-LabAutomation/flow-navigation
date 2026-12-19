@@ -18,7 +18,6 @@ REVISION = '2ab0d5c2b5cf89a2654a287fc14be7c97a198efb'
 DEST = Path(__file__).resolve().parents[1] / 'urdf/lab_twin'
 URDF = 'linearbot_dual_yam/linearbot_dual_yam.urdf'
 ARM_BASE_SPAN = 0.76
-RAIL_BOTTOM = 0.88
 STL_RECORD = '(3,)<f4,(3,3)<f4,<u2'
 
 
@@ -74,7 +73,7 @@ def transform(element):
     return matrix
 
 
-def travel_poses(robot, manipulation=False, info=None):
+def travel_poses(robot, info=None):
     """Resolve URDF origins in its centered, ground-level root frame.
 
     ``info`` receives ``extension``, the lift position (metres from the lower
@@ -88,31 +87,13 @@ def travel_poses(robot, manipulation=False, info=None):
         if name not in poses:
             joint = joints[name]
             pose = resolve(joint.find('parent').get('link')) @ transform(joint)
-            # The holder STL has a nonzero origin. Measure its lowest vertex
-            # in the root frame before applying the prismatic joint extension.
             key = joint.get('name')
-            if key == 'linear_rail' and not manipulation:
+            if key == 'linear_rail':
                 pose[2, 3] += .75
                 info['extension'] = .75
-            elif key == 'linear_rail':
-                visual = robot.find(f"link[@name='{name}']/visual")
-                frame = pose @ transform(visual)
-                geometry = ET.fromstring(ET.tostring(visual.find('geometry')))
-                points = vertices(geometry, name, frame)
-                extension = RAIL_BOTTOM - (points @ frame[2, :3] + frame[2, 3]).min()
-                if not 0 <= extension <= 1:
-                    raise ValueError('Rail height outside lift travel')
-                pose[2, 3] += extension
-                info['extension'] = float(extension)
-            if not manipulation and key in ('left_joint4', 'right_joint4'):
+            if key in ('left_joint4', 'right_joint4'):
                 axis = vector(joint.find('axis').get('xyz'))
                 pose[:3, :3] = pose[:3, :3] @ Rotation.from_rotvec(axis * np.pi / 2).as_matrix()
-            if manipulation and key in ('left_joint2', 'right_joint2',
-                                         'left_joint3', 'right_joint3'):
-                axis = vector(joint.find('axis').get('xyz'))
-                angle = np.pi / 2 if joint.get('name').endswith('2') else float(
-                    joint.find('limit').get('upper'))
-                pose[:3, :3] = pose[:3, :3] @ Rotation.from_rotvec(axis * angle).as_matrix()
             poses[name] = pose
         return poses[name]
 
@@ -202,15 +183,15 @@ def composite_inertia(robot, poses, names):
     return total, center, inertia
 
 
-def generate(manipulation=False):
+def generate():
     """Bake visuals into base_link and bound each part with a low-cost box.
 
     Parts carried by the vertical rail go into ``lab_carriage`` with the same
-    root-frame poses, so the generated travel/manipulation geometry is unchanged.
+    root-frame poses, so the generated travel geometry is unchanged.
     """
     robot = ET.parse(DEST / URDF)
     info = {}
-    poses = travel_poses(robot, manipulation, info)
+    poses = travel_poses(robot, info)
     moving = descendants(robot, 'linear_lift_holder')
     limit = robot.find("joint[@name='linear_rail']/limit")
     stroke = float(limit.get('upper')) - float(limit.get('lower'))
@@ -250,7 +231,7 @@ def generate(manipulation=False):
             ET.SubElement(ET.SubElement(collision, 'geometry'), 'box', size=fmt(high - low))
 
     ET.indent(model)
-    output = DEST / ('manipulation.xacro' if manipulation else 'travel.xacro')
+    output = DEST / 'travel.xacro'
     ET.ElementTree(model).write(output, encoding='utf-8', xml_declaration=True)
     # Machine-readable lift data for navigation. Positions use the driver's
     # convention: metres above the lower limit, 0 to the stroke.
@@ -261,7 +242,7 @@ def generate(manipulation=False):
         parts[collision.get('name')] = [low.tolist(), high.tolist()]
     rail = {'stroke_m': stroke, 'position_m': info['extension'], 'mass_kg': mass,
             'moving_collisions': parts, 'revision': REVISION}
-    rail_path = DEST / ('rail_manipulation.json' if manipulation else 'rail_travel.json')
+    rail_path = DEST / 'rail_travel.json'
     rail_path.write_text(json.dumps(rail, indent=2) + '\n')
     print(f'Generated {output} from {REVISION}')
 
@@ -272,4 +253,3 @@ if __name__ == '__main__':
     if not parser.parse_args().offline:
         download()
     generate()
-    generate(manipulation=True)

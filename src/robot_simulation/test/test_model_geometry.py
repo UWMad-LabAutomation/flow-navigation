@@ -77,11 +77,10 @@ def box_pose(robot, name):
     return offset, numbers(body.find('geometry/box').get('size'))
 
 
-@pytest.mark.parametrize('backend', ['cpu', 'render'])
-def test_urdf_and_gazebo_boxes_have_same_ground_geometry(robot, backend):
+def test_urdf_and_gazebo_boxes_have_same_ground_geometry(robot):
     """A wheel-center model origin must not raise the rails above their ROS TF."""
     world = ET.parse(configure_sensor_world(
-        WORLD, ET.tostring(robot, encoding='unicode'), 'camera', camera_backend=backend))
+        WORLD, ET.tostring(robot, encoding='unicode')))
     model = world.find("world/model[@name='flow_base']")
     chassis = model.find("link[@name='base_link']")
     model_z = numbers(model.findtext('pose'))[2]
@@ -190,7 +189,7 @@ def test_costmaps_contain_base_rail_support_and_pitched_camera(robot, navigation
 def test_default_camera_frustum_clears_structure_and_uses_tf_pose(robot):
     """Every forward ray must clear the rail and share the ROS camera pose."""
     world = ET.parse(configure_sensor_world(
-        WORLD, ET.tostring(robot, encoding='unicode'), 'camera', imu_enabled=True))
+        WORLD, ET.tostring(robot, encoding='unicode'), imu_enabled=True))
     model = world.find("world/model[@name='flow_base']")
     plugin = model.find("plugin[@name='robot_cpu_camera::CpuCamera']")
     mount = robot.find("joint[@name='base_link_to_camera_link']/origin")
@@ -236,7 +235,7 @@ def test_travel_model(navigation_parameters):
     robot = ET.fromstring(description)
     base = robot.find("link[@name='base_link']")
     model = ET.parse(configure_sensor_world(
-        WORLD, description, 'camera', imu_enabled=True)).find("world/model[@name='flow_base']")
+        WORLD, description, imu_enabled=True)).find("world/model[@name='flow_base']")
     chassis = model.find("link[@name='base_link']")
     carriage = robot.find("link[@name='rail_carriage']")
     rail = model.find("link[@name='rail_carriage']")

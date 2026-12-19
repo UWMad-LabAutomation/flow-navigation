@@ -196,7 +196,7 @@ def run(output, domain, dynamic_obstacle=False, clear_start=False):
     process = subprocess.Popen([
         'ros2', 'launch', 'robot_navigation', 'navigation_launch.py',
         'world:=' + str(output / 'world.sdf'), 'map:=' + str(output / 'map.yaml'),
-        'gui:=true', 'use_rviz:=true', 'camera_backend:=cpu', 'camera_fps:=10',
+        'gui:=true', 'use_rviz:=true', 'camera_fps:=10',
     ], stdout=log, stderr=subprocess.STDOUT, start_new_session=True)
     rclpy.init()
     node = rclpy.create_node('holonomic_validation')

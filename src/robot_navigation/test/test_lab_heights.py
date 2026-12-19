@@ -9,7 +9,7 @@ import xml.etree.ElementTree as ET
 
 import numpy as np
 import pytest
-from robot_navigation.lab_heights import check_bounds, configure, rectangles, wait_recovery
+from robot_navigation.lab_heights import check_bounds, configure, wait_recovery
 from robot_simulation.lab_scene import BANDS, generate_lab, URDF
 import yaml
 
@@ -50,8 +50,8 @@ def test_mill_turn(tmp_path):
     monitor = params['collision_monitor']['ros__parameters']
     assert BANDS == ((1, 0, .35), (2, .35, .88), (4, .88, 2.))
     assert monitor['Rail']['sources_names'] == ['rail_points']
-    assert monitor['Deck']['sources_names'] == ['low']
-    assert monitor['Lift']['sources_names'] == ['middle', 'upper']
+    assert monitor['Base']['sources_names'] == ['low']
+    assert monitor['Elevator']['sources_names'] == ['middle', 'upper']
     assert monitor['rail_points']['min_height'] == pytest.approx(1.156, abs=1e-5)
     lines = iter((tmp_path / 'height_map.txt').read_text().splitlines())
     header = next(lines).split()
@@ -80,20 +80,6 @@ def test_mill_turn(tmp_path):
                              center + half, labels, boxes)
 
 
-@pytest.mark.skipif(not TRAVEL.with_name('manipulation.xacro').exists(),
-                    reason='Manipulation preview not generated')
-def test_manipulation_rail():
-    """The lowered rail must still see the bench as an obstacle."""
-    model = rectangles(TRAVEL.with_name('manipulation.xacro'))
-    _, lo, hi = model['Rail']
-    assert lo[2] == pytest.approx(.88)
-    assert model['LeftArm'][2][2] > 1.90
-    assert model['RightArm'][2][2] > 1.90
-    with pytest.raises(ValueError, match='bench'):
-        check_bounds((.3, -.85, math.radians(225)), 'Rail', lo[:2] - .02, hi[:2] + .02,
-                     ['bench'], np.array([[.223, -1.649, 1.423, .375]]))
-
-
 @pytest.mark.skipif(not TRAVEL.exists(), reason='Private lab or robot not imported')
 def test_beam_top_height_reference():
     """Heights count from the floor to the top of the rail-holder box (1.302 m at travel)."""
@@ -103,8 +89,4 @@ def test_beam_top_height_reference():
     assert rail['beam_top_at_zero'] == pytest.approx(1.302, abs=1e-3)
     assert rail['height_offset'] == pytest.approx(.552, abs=1e-3)
     assert height_from_stroke(.75, rail['height_offset']) == pytest.approx(1.302, abs=1e-3)
-    # The manipulation preview puts the holder bottom at 0.88 m, so its top is 1.026 m.
-    assert height_from_stroke(.474, rail['height_offset']) == pytest.approx(1.026, abs=1e-3)
     assert stroke_from_height(.88, rail['height_offset']) == pytest.approx(.328, abs=1e-3)
-    manipulation = rail_model(TRAVEL.with_name('manipulation.xacro'))
-    assert manipulation['height_offset'] == pytest.approx(rail['height_offset'], abs=1e-6)

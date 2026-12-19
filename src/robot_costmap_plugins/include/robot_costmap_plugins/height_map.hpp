@@ -49,6 +49,7 @@ class HeightMap
     void store(double v) {value = v;}
   } lift_;
   static constexpr double res = 0.05;
+  static constexpr double max_margin = 0.05;
 
   static Box readBox(std::istream & in)
   {
@@ -102,7 +103,7 @@ public:
         throw std::runtime_error("Invalid lab component");
       }
       part.moving = moving != 0;
-      const double r = std::hypot(part.shape.hx, part.shape.hy);
+      const double r = std::hypot(part.shape.hx + max_margin, part.shape.hy + max_margin);
       part.nearby.resize(width_ * height_);
       int n;
       if (!(in >> n) || n <= 0) {throw std::runtime_error("Missing static bounds");}
@@ -147,28 +148,32 @@ public:
     }
   }
 
-  // Collision at the live lift position (whole range until it is known).
-  bool blocked(double x, double y, double yaw, std::string * reason = nullptr) const
+  // Collision at the live lift position (whole range until it is known). A
+  // margin (up to 5 cm) widens every component for extra clearance.
+  bool blocked(
+    double x, double y, double yaw, std::string * reason = nullptr, double margin = 0.0) const
   {
     const double q = lift_.load();
-    return std::isfinite(q) ? blockedAt(x, y, yaw, q, q, reason) :
-           blockedAt(x, y, yaw, lift_min_, lift_max_, reason);
+    return std::isfinite(q) ? blockedAt(x, y, yaw, q, q, reason, margin) :
+           blockedAt(x, y, yaw, lift_min_, lift_max_, reason, margin);
   }
 
   // Collision for any lift position in [q0, q1]: moving components cover every
   // height they can occupy in that interval.
   bool blockedAt(
     double x, double y, double yaw, double q0, double q1,
-    std::string * reason = nullptr) const
+    std::string * reason = nullptr, double margin = 0.0) const
   {
     if (!std::isfinite(x + y + yaw + q0 + q1)) {return true;}
+    margin = std::clamp(margin, 0.0, max_margin);
     const double c = std::cos(yaw), s = std::sin(yaw), a = std::abs(c), b = std::abs(s);
     for (const auto & part : body_) {
       const auto & body = part.shape;
       const double z0 = body.z0 + (part.moving ? q0 : 0.0);
       const double z1 = body.z1 + (part.moving ? q1 : 0.0);
       const double px = x + c * body.x - s * body.y, py = y + s * body.x + c * body.y;
-      const double hx = a * body.hx + b * body.hy, hy = b * body.hx + a * body.hy;
+      const double bx = body.hx + margin, by = body.hy + margin;
+      const double hx = a * bx + b * by, hy = b * bx + a * by;
       if (px - hx < ox_ || py - hy < oy_ || px + hx > ox_ + width_ * res ||
         py + hy > oy_ + height_ * res)
       {
@@ -179,8 +184,8 @@ public:
           if (ob.z1 < z0 || ob.z0 > z1) {return false;}
           const double dx = ob.x - px, dy = ob.y - py;
           if (std::abs(dx) > hx + ob.hx || std::abs(dy) > hy + ob.hy ||
-            std::abs(c * dx + s * dy) > body.hx + a * ob.hx + b * ob.hy ||
-            std::abs(c * dy - s * dx) > body.hy + b * ob.hx + a * ob.hy)
+            std::abs(c * dx + s * dy) > bx + a * ob.hx + b * ob.hy ||
+            std::abs(c * dy - s * dx) > by + b * ob.hx + a * ob.hy)
           {
             return false;
           }

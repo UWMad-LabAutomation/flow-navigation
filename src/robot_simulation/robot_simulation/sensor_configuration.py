@@ -1,7 +1,7 @@
 # Copyright 2026 Zach Gaier
 # Licensed under the Apache License, Version 2.0.
 
-"""Configure the FLOW world's selected sensor without changing its source file."""
+"""Configure the FLOW world's depth camera without changing its source file."""
 
 import math
 from pathlib import Path
@@ -14,10 +14,8 @@ from launch.substitutions import LaunchConfiguration
 
 
 SENSOR_ARGUMENTS = {
-    'robot_model': ('auto', 'Select auto, lab_twin, manipulation or simple fixed geometry.'),
-    'sensor': ('camera', 'Gazebo sensing source: camera or legacy lidar.'),
+    'robot_model': ('auto', 'Select auto, lab_twin or simple fixed geometry.'),
     'use_imu': ('true', 'Fuse camera gyro with wheel odometry; false uses raw wheel odometry.'),
-    'camera_backend': ('cpu', 'Camera simulation: cpu ray casting or rendered depth.'),
     'camera_ray_width': ('80', 'CPU camera horizontal ray samples (not image resolution).'),
     'camera_ray_height': ('45', 'CPU camera vertical ray samples (not image resolution).'),
     'camera_x': ('0.3075', 'Camera center X with housing front flush to the carriage.'),
@@ -28,8 +26,6 @@ SENSOR_ARGUMENTS = {
     'camera_yaw': ('0.0', 'Camera mount yaw in radians; zero faces +X.'),
     'camera_hfov': ('90.0', 'Gemini 335L nominal depth horizontal field of view in degrees.'),
     'camera_vfov': ('65.0', 'Gemini 335L nominal depth vertical field of view in degrees.'),
-    'camera_image_width': ('1280', 'Depth image width in pixels.'),
-    'camera_image_height': ('800', 'Depth image height in pixels.'),
     'camera_fps': ('30.0', 'Requested depth camera frames per simulated second.'),
     'camera_ground_distance': ('1.0', 'Ground distance beyond the front edge for auto pitch.'),
     'camera_near': ('0.25', 'Simulated near clip; Gemini 335L ideal-range minimum in metres.'),
@@ -40,11 +36,8 @@ CAMERA_POSE_ARGUMENTS = (
     'robot_model', 'camera_x', 'camera_y', 'camera_z',
     'camera_roll', 'camera_pitch', 'camera_yaw',
     'camera_hfov', 'camera_vfov', 'camera_ground_distance',
-    'camera_image_width', 'camera_image_height',
 )
-DEPTH_TOPIC = '/model/flow_base/camera/depth/image_raw'
-INFO_TOPIC = '/model/flow_base/camera/depth/camera_info'
-POINTS_TOPIC = DEPTH_TOPIC + '/points'
+POINTS_TOPIC = '/model/flow_base/camera/depth/image_raw/points'
 IMU_TOPIC = '/model/flow_base/camera/imu'
 RAIL_COMMAND_TOPIC = '/model/flow_base/rail/cmd_pos'
 
@@ -54,16 +47,13 @@ def sensor_launch_arguments():
     return [
         DeclareLaunchArgument(
             name, default_value=default, description=description,
-            **({'choices': ['auto', 'lab_twin', 'simple', 'manipulation']}
-               if name == 'robot_model' else
-               {'choices': ['lidar', 'camera']} if name == 'sensor' else
-               {'choices': ['cpu', 'render']} if name == 'camera_backend' else {}))
+            **({'choices': ['auto', 'lab_twin', 'simple']} if name == 'robot_model' else {}))
         for name, (default, description) in SENSOR_ARGUMENTS.items()
     ]
 
 
 def sensor_launch_configurations():
-    """Forward the selected sensor settings to an included launch file."""
+    """Forward the sensor settings to an included launch file."""
     return {name: LaunchConfiguration(name) for name in SENSOR_ARGUMENTS}
 
 
@@ -201,17 +191,11 @@ def _apply_rail(model, robot, base_link='base_link'):
     return lower, upper
 
 
-def configure_sensor_world(world_path, robot_description, sensor,
+def configure_sensor_world(world_path, robot_description,
                            horizontal_fov=90.0, near=0.25, far=6.0,
-                           image_width=1280, image_height=800,
                            vertical_fov=65.0, fps=30.0,
-                           camera_backend='cpu', ray_width=80, ray_height=45,
-                           imu_enabled=False):
-    """Create a run-specific world with one sensing source and matching camera TF."""
-    if sensor not in ('lidar', 'camera'):
-        raise ValueError('sensor must be lidar or camera')
-    if camera_backend not in ('cpu', 'render'):
-        raise ValueError('camera_backend must be cpu or render')
+                           ray_width=80, ray_height=45, imu_enabled=False):
+    """Create a run-specific world with the CPU depth camera and matching camera TF."""
     if (any(not isinstance(size, int) or size <= 0 for size in (ray_width, ray_height))
             or ray_width * ray_height > 1048576):
         raise ValueError('CPU camera ray dimensions must be positive; at most 1048576 rays')
@@ -221,9 +205,6 @@ def configure_sensor_world(world_path, robot_description, sensor,
     if not (0.0 < horizontal_fov < 180.0 and 0.0 < vertical_fov < 180.0
             and 0.0 < near < far and fps > 0.0):
         raise ValueError('camera requires FOVs in (0, 180), 0 < near < far, and FPS > 0')
-    if any(not isinstance(size, int) or size <= 0
-           for size in (image_width, image_height)):
-        raise ValueError('camera image dimensions must be positive integers')
 
     # Preserve Gazebo's namespaced friction attributes and world/maze geometry.
     ET.register_namespace('gz', 'http://gazebosim.org/schema')
@@ -234,9 +215,8 @@ def configure_sensor_world(world_path, robot_description, sensor,
     if model is None:
         raise ValueError('world must contain a model named flow_base')
     chassis = model.find("link[@name='base_link']")
-    lidar_link = model.find("link[@name='laser_link']")
-    if chassis is None or lidar_link is None:
-        raise ValueError('FLOW world must contain base_link and laser_link')
+    if chassis is None:
+        raise ValueError('FLOW world must contain base_link')
 
     robot = ET.fromstring(robot_description)
     mount = robot.find("joint[@name='base_link_to_camera_link']/origin")
@@ -305,63 +285,26 @@ def configure_sensor_world(world_path, robot_description, sensor,
     for tag in ('ambient', 'diffuse'):
         ET.SubElement(material, tag).text = '0.65 0.65 0.68 1'
 
-    if sensor == 'camera':
-        for lidar in list(lidar_link.findall('sensor')):
-            lidar_link.remove(lidar)
-
-    if sensor == 'camera' and camera_backend == 'cpu':
-        # The physics ray query uses current collision geometry, including moved
-        # and newly inserted objects. No depth camera or GPU lidar is created.
-        world = tree.find('world')
-        _finite_cpu_floor(world)
-        for plugin in list(world.findall('plugin')):
-            if plugin.get('name') == 'gz::sim::systems::Sensors':
-                world.remove(plugin)
-        plugin = ET.SubElement(model, 'plugin', filename='libflow_cpu_camera.so',
-                               name='robot_cpu_camera::CpuCamera')
-        pose_values = [float(value) for value in pose_values]
-        pose_values[2] -= wheel_radius
-        for tag, value in {
-                'pose': ' '.join(str(value) for value in pose_values),
-                'topic': POINTS_TOPIC,
-                'width': ray_width, 'height': ray_height,
-                'hfov': math.radians(horizontal_fov),
-                'vfov': math.radians(vertical_fov),
-                'near': near, 'far': far, 'update_rate': fps,
-        }.items():
-            ET.SubElement(plugin, tag).text = str(value)
-
-    if sensor == 'camera' and camera_backend == 'render':
-        camera_sensor = ET.SubElement(
-            chassis, 'sensor', name='gemini_335l_depth', type='depth_camera')
-        ET.SubElement(camera_sensor, 'pose', relative_to='camera_link').text = (
-            '0 0 0 0 0 0')
-        ET.SubElement(camera_sensor, 'topic').text = DEPTH_TOPIC
-        ET.SubElement(camera_sensor, 'update_rate').text = str(fps)
-        ET.SubElement(camera_sensor, 'always_on').text = 'true'
-        camera = ET.SubElement(camera_sensor, 'camera')
-        ET.SubElement(camera, 'horizontal_fov').text = str(
-            math.radians(horizontal_fov))
-        ET.SubElement(camera, 'optical_frame_id').text = (
-            'camera_depth_optical_frame')
-        ET.SubElement(camera, 'camera_info_topic').text = INFO_TOPIC
-        image = ET.SubElement(camera, 'image')
-        ET.SubElement(image, 'width').text = str(image_width)
-        ET.SubElement(image, 'height').text = str(image_height)
-        ET.SubElement(image, 'format').text = 'R_FLOAT32'
-        # Independent focal lengths approximate both nominal Gemini 335L FOVs
-        # at 1280x800; hardware uses its calibrated stereo depth intrinsics.
-        lens = ET.SubElement(camera, 'lens')
-        intrinsics = ET.SubElement(lens, 'intrinsics')
-        for tag, value in {
-                'fx': image_width / (2.0 * math.tan(math.radians(horizontal_fov) / 2.0)),
-                'fy': image_height / (2.0 * math.tan(math.radians(vertical_fov) / 2.0)),
-                'cx': image_width / 2.0, 'cy': image_height / 2.0, 's': 0.0,
-        }.items():
-            ET.SubElement(intrinsics, tag).text = str(value)
-        clip = ET.SubElement(camera, 'clip')
-        ET.SubElement(clip, 'near').text = str(near)
-        ET.SubElement(clip, 'far').text = str(far)
+    # The physics ray query uses current collision geometry, including moved
+    # and newly inserted objects. No rendering sensor is created.
+    world = tree.find('world')
+    _finite_cpu_floor(world)
+    for plugin in list(world.findall('plugin')):
+        if plugin.get('name') == 'gz::sim::systems::Sensors':
+            world.remove(plugin)
+    plugin = ET.SubElement(model, 'plugin', filename='libflow_cpu_camera.so',
+                           name='robot_cpu_camera::CpuCamera')
+    pose_values = [float(value) for value in pose_values]
+    pose_values[2] -= wheel_radius
+    for tag, value in {
+            'pose': ' '.join(str(value) for value in pose_values),
+            'topic': POINTS_TOPIC,
+            'width': ray_width, 'height': ray_height,
+            'hfov': math.radians(horizontal_fov),
+            'vfov': math.radians(vertical_fov),
+            'near': near, 'far': far, 'update_rate': fps,
+    }.items():
+        ET.SubElement(plugin, tag).text = str(value)
 
     if imu_enabled:
         # The dedicated Imu system is physics based and does not render images.

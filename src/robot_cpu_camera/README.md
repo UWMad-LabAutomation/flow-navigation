@@ -8,7 +8,6 @@ sensor input. It is only loaded by the simulation launch.
 
 Build normally with `colcon build --symlink-install --packages-up-to robot_navigation`.
 The `robot_simulation` launch locates the installed plugin automatically.
-Select `sensor:=camera camera_backend:=cpu` (the defaults).
 
 The plugin creates a `RaycastData` component beneath the robot model and lets
 Gazebo's Physics system query current collision shapes. It selects the Bullet
@@ -19,7 +18,7 @@ not sensed. Detection accuracy also depends on collision-mesh fidelity.
 
 The default grid is **80 x 45 rays at 30 Hz of simulation time**, adjustable
 with `camera_ray_width`, `camera_ray_height`, and `camera_fps`. Ray density is
-independent of the Gemini 335L physical/rendered profile, 1280 x 800.
+independent of the real Gemini 335L's 1280 x 800 profile.
 Independent pinhole focal lengths approximate the requested 90 x 65 degree
 viewing volume; samples pass through coarse pixel centers. Sparse rays can
 miss objects smaller than their spacing. Performance depends on scene size

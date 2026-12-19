@@ -49,7 +49,7 @@ def check_floor(output, simulation, description):
     mount = ET.fromstring(robot).find("joint[@name='base_link_to_camera_link']/origin")
     pitch = float(mount.get('rpy').split()[1])
     camera_height = float(mount.get('xyz').split()[2])
-    world = configure_sensor_world(simulation / 'worlds/flow_base.sdf', robot, 'camera')
+    world = configure_sensor_world(simulation / 'worlds/flow_base.sdf', robot)
     received = []
     ready = threading.Event()
     node = Node()
@@ -99,7 +99,7 @@ def main():
         simulation / 'worlds/flow_base.sdf',
         xacro.process_file(str(description / 'urdf/flow_base.urdf.xacro'),
                            mappings={'camera_x': '0', 'camera_z': '2',
-                                     'camera_pitch': '0'}).toxml(), 'camera')
+                                     'camera_pitch': '0'}).toxml())
     tree = ET.parse(world)
     # Hold the robot still so ray geometry has an exact analytic reference.
     model = tree.find("world/model[@name='flow_base']")

@@ -1,0 +1,24 @@
+# Live 2D mapping from the camera scan for lab_sim.py slam:=true.
+# A simulation stand-in for the cuVSLAM + nvblox grid. It publishes /map and map -> odom.
+slam_toolbox:
+  ros__parameters:
+    mode: mapping
+    odom_frame: odom
+    map_frame: map
+    base_frame: base_footprint
+    scan_topic: /scan
+    resolution: 0.05
+    # 2D scan matching drifted 0.65 m in testing with the 90 degree camera view,
+    # so scans are placed by wheel/gyro odometry alone. This is optimistic: the
+    # simulated odometry is nearly exact, and real SLAM will have its own error.
+    use_scan_matching: false
+    do_loop_closing: false
+    min_laser_range: 0.25
+    max_laser_range: 6.0
+    # The camera sees only 90 degrees, so add scans after small movements.
+    minimum_travel_distance: 0.1
+    minimum_travel_heading: 0.1
+    minimum_time_interval: 0.2
+    map_update_interval: 1.0
+    transform_publish_period: 0.02
+    transform_timeout: 0.2

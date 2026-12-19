@@ -42,7 +42,7 @@ joint's velocity limit is the `rail_max_speed` xacro argument, default 0.10 m/s.
 The carriage mass and inertia (21.2 kg) are summed from the lab-twin link
 masses. The head camera is mounted on the fixed mast in the lab-twin URDF and
 does not move. `python3 src/robot_description/scripts/import_lab_twin.py --offline`
-also writes `rail_travel.json` and `rail_manipulation.json` (stroke, exported
+also writes `rail_travel.json` (stroke, exported
 position, lift-carried collision boxes). Poses and meshes are unchanged.
 
 ### Local arm-base span
@@ -90,8 +90,6 @@ Adjust the pose with these Xacro arguments:
 | `camera_yaw` | `0.0` | Yaw in radians; zero faces robot +X |
 | `camera_hfov` | `90.0` | Simulated horizontal FOV in degrees |
 | `camera_vfov` | `65.0` | Simulated vertical FOV in degrees, used to calculate ground coverage |
-| `camera_image_width` | `1280` | Depth image width in pixels |
-| `camera_image_height` | `800` | Depth image height in pixels |
 | `camera_ground_distance` | `1.0` | Desired ground distance beyond the front edge, in metres |
 | `camera_nominal_depth_frames` | `true` | Include nominal depth and optical transforms for description-only use |
 
@@ -104,8 +102,7 @@ xacro src/robot_description/urdf/flow_base.urdf.xacro \
 ```
 
 The simulation, navigation, and maze launch files expose the same pose
-arguments and apply them to both URDF transforms and Gazebo sensing. Select
-the simulated depth camera with `sensor:=camera`; see
+arguments and apply them to both URDF transforms and Gazebo sensing. See
 [the simulation README](../robot_simulation/README.md).
 
 The description provides this camera frame chain:
@@ -137,17 +134,15 @@ originate at the camera, not at the edges of the robot. Actual coverage also
 depends on mounting height, tilt, and the active camera profile/calibration.
 URDF frames and geometry do not configure a sensor's field of view or
 generate depth data. The Gazebo launch handles this separately and exposes
-`camera_hfov` and `camera_vfov` in degrees. Independent lens focal lengths
-preserve both FOVs when image resolution or aspect ratio changes.
+`camera_hfov` and `camera_vfov` in degrees.
 
-Simulation uses 1280 x 800 at a requested 30 Hz and 0.25-6 m clipping, chosen
+Simulation requests 30 Hz and uses 0.25-6 m clipping, chosen
 from Orbbec's ideal range. The advertised working range is 0.17-20 m+; minimum
 depth depends on profile and disparity settings. Hardware intrinsics and
 usable stereo coverage vary with calibration and distance.
 
-The legacy `laser_link` remains for explicit `sensor:=lidar` use. The default
-`sensor:=camera` activates only depth sensing in Gazebo and projects its
-point cloud into `/scan` for costmaps and the collision monitor. AMCL uses
+The simulated camera's point cloud is projected into `/scan` for the costmaps
+and collision monitor. AMCL uses
 the map-filtered `/scan_localization`.
 
 References:

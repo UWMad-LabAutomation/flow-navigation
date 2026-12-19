@@ -84,11 +84,9 @@ robot description.
 
 ### Default CPU camera
 
-`sensor:=camera camera_backend:=cpu` uses physics ray casting against the
-current collision geometry. It publishes synthetic `PointCloud2` on the same
-topic as the rendered camera, so the existing `camera_to_scan` node remains
-the only publisher of `/scan`. No lidar sensor, depth-image renderer, or local
-renderer patch is loaded. Dynamic objects and newly inserted collision
+The simulated camera uses physics ray casting against the current collision
+geometry. It publishes synthetic `PointCloud2`, and `camera_to_scan` is the only
+publisher of `/scan`. No depth-image renderer is loaded. Dynamic objects and newly inserted collision
 objects are included; no map or ground-truth pose is sent to Nav2.
 
 The generated CPU world uses a thin floor collision slab with the same top
@@ -99,7 +97,7 @@ visual stay unchanged. Worlds extending beyond that area need a larger floor.
 The default **80 x 45 ray grid** samples the **90 x 65 degree** camera view at
 the requested **30 Hz of simulation time**, with **0.25-6.0 m optical
 depth limits** and URDF mount. `camera_ray_width` and `camera_ray_height` change
-sampling density independently of the physical/rendered 1280 x 800 profile.
+sampling density independently of the real camera's 1280 x 800 profile.
 Higher density detects finer geometry but costs more CPU time. Rays pass
 through pixel centers, and only the closest hit is returned. Missing and
 out-of-range points are NaNs, including when an object inside the near limit
@@ -118,7 +116,7 @@ For interactive navigation, keep both Gazebo and RViz visible:
 
 ```bash
 ros2 launch robot_navigation maze_navigation_launch.py \
-  sensor:=camera camera_backend:=cpu gui:=true camera_fps:=10
+  gui:=true camera_fps:=10
 ```
 
 `gui` defaults to true so obstacles can be inserted and moved. On GPU-capable
@@ -142,8 +140,7 @@ coverage or the map. A same-seed check with Gazebo and RViz visible and 10 Hz
 CPU sensing improved from 0.34 to 0.60 real-time factor. This machine still runs
 the full maze slower than real time; 10 Hz simulation sensing was about 6 Hz
 wall-clock sensing in that check. These are short measurements, not a guarantee
-for every maze or inserted obstacle. These October 28 results used the previous
-geometry and D435i profile, before the November 9, 2026 model/camera update.
+for every maze or inserted obstacle.
 
 Check geometry, clipping, dynamic occlusion, and throughput without graphics:
 
@@ -153,83 +150,26 @@ python3 src/robot_simulation/scripts/check_cpu_camera.py
 
 See [the CPU plugin README](../robot_cpu_camera/README.md) for implementation details.
 
-### Local projection correction
+### Camera topics
 
-This section applies only to `camera_backend:=render`. Build the renderer once
-if you want to use the optional depth-image simulation:
+| ROS topic | Message type |
+| --- | --- |
+| `/camera/depth/points` | `sensor_msgs/msg/PointCloud2` |
+| `/scan` | `sensor_msgs/msg/LaserScan`, projected from camera depth |
 
-```bash
-python3 src/robot_simulation/scripts/build_camera_renderer.py
-ros2 launch robot_simulation flow_base_sim.launch.py camera_backend:=render
-```
-
-Gazebo Rendering 8.2.3 has a depth-camera projection defect with explicit
-lens intrinsics: the point cloud expands even though CameraInfo reports the
-requested FOV. This workspace backports the correction from
-[gz-rendering PR #1390](https://github.com/gazebosim/gz-rendering/pull/1390),
-associated with [gz-sensors #614](https://github.com/gazebosim/gz-sensors/issues/614).
-The patch adapts its clipping-plane correction to Harmonic's `PreRender`
-implementation and makes CameraInfo's projection agree with its intrinsics.
-
-`scripts/build_camera_renderer.py` downloads the pinned 8.2.3 source archive,
-verifies its SHA-256, applies `patches/gz-rendering8-depth-projection.patch`,
-and builds with two compiler jobs by default (`--jobs` changes this).
-It needs CMake, a C++ compiler, `patch`, and Gazebo Rendering 8 / Ogre2
-development dependencies. These are installed on the current WSL system.
-The downloaded upstream source retains its Apache-2.0 license and notices.
-An existing archive can be supplied using `--archive /path/to/archive.tar.gz`.
-
-Source and build outputs stay in `build/camera_renderer`; installation stays
-in `install/robot_simulation/opt/camera_renderer`. No system libraries are
-replaced. Rendered-camera launch prepends this renderer to `GZ_RENDERING_PLUGIN_PATH`
-and `LD_LIBRARY_PATH` for its child processes
-and requires the completed local build, preventing silent use of the affected
-system renderer. This recipe targets the workspace's normal isolated colcon
-install and Gazebo Harmonic 8.2.3 dependencies.
-
-After sourcing `install/setup.bash`, verify actual rendered geometry:
-
-```bash
-python3 src/robot_simulation/scripts/check_camera_projection.py
-```
-
-The check creates a temporary wall at 2 m and verifies depth and point-cloud
-coordinates at the center and all four image edges, plus CameraInfo K/P.
-It starts its own isolated Gazebo instance and stops it on completion.
-
-### Choose the sensing source
-
-The default `sensor:=camera camera_backend:=cpu` uses a forward-facing
-ray-based depth-camera approximation:
-
-```bash
-ros2 launch robot_simulation flow_base_sim.launch.py sensor:=camera
-```
-
-Use `sensor:=lidar` explicitly for the legacy 360-degree scan. Camera topics:
-
-| ROS topic | Message type | Camera backend |
-| --- | --- | --- |
-| `/camera/depth/image_raw` | `sensor_msgs/msg/Image` (`32FC1`, depth in metres) | render only |
-| `/camera/depth/camera_info` | `sensor_msgs/msg/CameraInfo` | render only |
-| `/camera/depth/points` | `sensor_msgs/msg/PointCloud2` | cpu and render |
-| `/scan` | `sensor_msgs/msg/LaserScan`, projected from camera depth | cpu and render |
-
-The image and camera information use `camera_depth_optical_frame`: Z forward,
-X right, Y down. Gazebo Harmonic's point cloud uses X forward, Y left, Z up;
-a separate bridge labels it `camera_depth_frame` to match those coordinates.
-Both frames connect to the camera mount through the URDF.
-Both sensing modes bridge `/clock` and `/cmd_vel`. With `use_imu:=true` (default),
+Gazebo Harmonic's point cloud uses X forward, Y left, Z up; its bridge labels
+it `camera_depth_frame`, which connects to the camera mount through the URDF.
+The launch bridges `/clock` and `/cmd_vel`. With `use_imu:=true` (default),
 raw wheel odometry is bridged to `/wheel/odometry/raw`, then given simulation
 covariances on `/wheel/odometry`. A physics-based IMU at the camera mount feeds
 `/camera/imu` at a requested 100 Hz. The CPU EKF publishes filtered `/odom` and
 `odom -> base_footprint`; Gazebo's competing odometry TF is not bridged.
 `use_imu:=false` restores direct wheel `/odom` and TF bridging. No image renderer
 is needed for the IMU. See [state estimation](../robot_state_estimation/README.md).
-Only the selected sensing source runs. In camera mode, `camera_to_scan`
+`camera_to_scan`
 transforms `/camera/depth/points` into the level `camera_scan_frame`, keeps
 points 0.10 to 1.75 m above the floor, and projects their XY distances into
-a forward scan with 0.5-degree bins. The simulated lidar is disabled.
+a forward scan with 0.5-degree bins.
 The scan frame is at Z = 0.22 m for the existing AMCL/costmap/collision-monitor
 pipeline; it is a virtual projection plane, not the camera's physical height.
 Missing returns are reported above `range_max`, so they are discarded rather
@@ -238,16 +178,12 @@ and areas outside the camera view are not represented by this scan. The upper
 height bound includes obstacles at the fixed rail height; it does not establish
 coverage for future moving arms or overhead structures.
 
-The optional rendered pinhole depth sensor uses **1280 x 800 pixels at a requested 30 Hz**,
-**90 degrees horizontal / 65 degrees vertical FOV**, and **0.25 to 6.0 m**
-depth clipping. These are the Gemini 335L nominal depth profile and ideal range,
-used as a simulation policy. The hardware's advertised 0.17-20 m+ working range
-depends on profile and conditions; at 1280 x 800 the 0.25 m minimum requires
-the 256 disparity search range. Independent lens focal lengths approximate
-both FOVs. `camera_hfov` and `camera_vfov` control the angles.
-`camera_image_width`, `camera_image_height`, and `camera_fps` control the
-profile. FPS must be positive; FOVs must be between 0 and 180 degrees, image
-dimensions must be positive integers, and `0 < camera_near < camera_far`.
+The simulation defaults to **90 degrees horizontal / 65 degrees vertical FOV**
+and **0.25 to 6.0 m** depth clipping, taken from the Gemini 335L nominal depth
+profile and ideal range. The hardware's advertised 0.17-20 m+ working range
+depends on profile and conditions. `camera_hfov`, `camera_vfov` and
+`camera_fps` adjust the simulation. FPS must be positive, FOVs between 0 and
+180 degrees, and `0 < camera_near < camera_far`.
 The `/scan` period is set to `1 / camera_fps`, with a +/-45-degree default
 angular window and 0.25-6.0 m planar range limits. Clipping is in camera depth;
 scan ranges are horizontal distances after transforming the cloud.
@@ -257,7 +193,7 @@ workspace root to apply the scan converter's Release setting in `colcon.meta`.
 
 The physical Gemini 335L uses active stereo, includes RGB and a 6-axis IMU,
 and connects over USB 3.
-Both simulation backends approximate ideal depth; stereo matching failures,
+The simulation approximates ideal depth; stereo matching failures,
 USB transport and RGB behavior are not modeled. The optional physics IMU models noisy gyro/accel
 measurements, without claiming real-device calibration or exporting absolute
 simulator attitude. Its enclosure is 124 x 29 x 27 mm (width x height x depth).
@@ -284,8 +220,8 @@ For example, to make the Gemini 335L deck-mount profile explicit:
 
 ```bash
 ros2 launch robot_simulation flow_base_sim.launch.py \
-  sensor:=camera camera_hfov:=90 camera_vfov:=65 camera_x:=0.3075 camera_z:=0.3205 \
-  camera_image_width:=1280 camera_image_height:=800 camera_fps:=30 gui:=true
+  camera_hfov:=90 camera_vfov:=65 camera_x:=0.3075 camera_z:=0.3205 \
+  camera_fps:=30 gui:=true
 ```
 
 Keep `gui:=true` for interactive use. CPU sensing itself needs no renderer;
@@ -329,14 +265,13 @@ The navigation and maze launch files forward the same sensor arguments.
 The deck camera can see the default 0.5 m-high maze walls:
 
 ```bash
-ros2 launch robot_navigation maze_navigation_launch.py \
-  sensor:=camera
+ros2 launch robot_navigation maze_navigation_launch.py
 ```
 
 Costmaps and the collision monitor use the full camera-derived `/scan`.
 AMCL uses the map-filtered `/scan_localization`. The maze launch sets the
-initial pose automatically. Forward-view localization has less coverage than the old 360-degree
-lidar and still needs scenario testing; backward/sideways motion has limited
+initial pose automatically. Forward-view localization has limited coverage and still needs scenario
+testing; backward/sideways motion has limited
 observability. Nav2 favors +X travel while allowing slow holonomic adjustments.
 
 The standard `pointcloud_to_laserscan` 2.0.2 dependency is included under

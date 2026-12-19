@@ -23,11 +23,21 @@ from robot_simulation.lab_scene import check_spawn, generate_lab
 import yaml
 
 
-def _views(nav, output):
+def roll_global_costmap(params):
+    """Let goals lie beyond the part of the map seen so far."""
+    params['global_costmap']['global_costmap']['ros__parameters'].update(
+        {'rolling_window': True, 'width': 20, 'height': 20})
+
+
+def _views(nav, output, slam):
     """Use lab-scale views without editing the user's Gazebo or maze RViz preferences."""
     config = yaml.safe_load((nav / 'config/flow_navigation.rviz').read_text())
     view = config['Visualization Manager']['Views']['Current']
-    view.update({'Scale': 135, 'Angle': 0.0, 'X': -0.88, 'Y': -0.025})
+    if slam:
+        # The live map's frame is the starting pose, so keep "ahead at start" up.
+        view.update({'Scale': 70, 'Angle': -math.pi / 2, 'X': 0.0, 'Y': 0.0})
+    else:
+        view.update({'Scale': 135, 'Angle': 0.0, 'X': -0.88, 'Y': -0.025})
     (output / 'lab.rviz').write_text(yaml.safe_dump(config, sort_keys=False))
 
     prefix = Path(get_package_prefix('gz_sim_vendor'))
@@ -52,38 +62,43 @@ def _launch_lab(context):
         raise ValueError('Lab spawn must have finite X, Y and yaw')
     ceiling = LaunchConfiguration('show_ceiling').perform(context) == 'true'
     full = LaunchConfiguration('full_collisions').perform(context) == 'true'
-    grid, origin = generate_lab(worlds, output, spawn, ceiling, full)
+    slam = LaunchConfiguration('slam').perform(context) == 'true'
+    hallway = LaunchConfiguration('hallway').perform(context) == 'true'
+    grid, origin = generate_lab(worlds, output, spawn, ceiling, full, hallway)
     params = yaml.safe_load((nav / 'config/nav2_flow_params.yaml').read_text())
     cm = params['global_costmap']['global_costmap']['ros__parameters']
     travel = Path(get_package_share_directory('robot_description')) / 'urdf/lab_twin/travel.xacro'
-    if LaunchConfiguration('robot_model').perform(context) == 'manipulation':
-        travel = travel.with_name('manipulation.xacro')
-        if not travel.is_file():
-            raise FileNotFoundError('Regenerate lab models with import_lab_twin.py --offline')
-    layered = (travel.is_file() and LaunchConfiguration('robot_model').perform(context) != 'simple'
-               and LaunchConfiguration('planner').perform(context) == 'omni'
-               and LaunchConfiguration('sensor').perform(context) == 'camera')
+    # Live mapping knows only the flat grid: no lab heights, rail or docks.
+    layered = (not slam and travel.is_file()
+               and LaunchConfiguration('robot_model').perform(context) != 'simple'
+               and LaunchConfiguration('planner').perform(context) == 'omni')
     rail = None
     if layered:
         rail = configure(params, travel, output, origin, spawn)
     else:
         check_spawn(grid, origin, spawn, json.loads(cm['footprint']), cm['footprint_padding'])
-    gui = _views(nav, output)
+    if slam:
+        roll_global_costmap(params)
+        (output / 'mapping_params.yaml').write_text(yaml.safe_dump(params))
+    gui = _views(nav, output, slam)
     args = {name: LaunchConfiguration(name) for name in (
-        'planner', 'sensor', 'camera_backend', 'camera_fps', 'use_imu', 'gui', 'use_rviz',
-        'robot_model')}
+        'planner', 'slam', 'camera_fps', 'use_imu', 'gui', 'use_rviz', 'robot_model')}
     args.update({
         'map': str(output / 'lab.yaml'), 'world': str(output / 'lab.sdf'),
         'rviz_config': str(output / 'lab.rviz'), 'gz_gui_config': gui,
         'set_initial_pose': 'true', 'initial_x': str(spawn[0]), 'initial_y': str(spawn[1]),
         'initial_yaw': str(spawn[2]),
     })
+    if slam:
+        args['params_file'] = str(output / 'mapping_params.yaml')
     if layered:
+        args['params_file'] = str(output / 'height_params.yaml')
+    if layered or slam:
+        # No blind backup: the camera cannot see behind the robot.
         trees = nav / 'behavior_trees'
         args['nav_to_pose_bt'] = wait_recovery(trees / 'navigate_holonomic.xml', output)
         args['nav_through_poses_bt'] = wait_recovery(
             trees / 'navigate_through_poses_holonomic.xml', output)
-        args['params_file'] = str(output / 'height_params.yaml')
     actions = []
     if rail is not None:
         docks = str(nav / 'config/lab_docks.yaml')
@@ -121,9 +136,13 @@ def generate_launch_description():
     return LaunchDescription([
         DeclareLaunchArgument('software_gl', default_value='1', choices=['0', '1']),
         DeclareLaunchArgument('planner', default_value='omni', choices=['omni', 'hybrid']),
-        DeclareLaunchArgument('sensor', default_value='camera'),
-        DeclareLaunchArgument('camera_backend', default_value='cpu'),
         DeclareLaunchArgument('camera_fps', default_value='10'),
+        DeclareLaunchArgument(
+            'slam', default_value='false', choices=['true', 'false'],
+            description='Start with an empty map and build a flat 2D grid from the camera.'),
+        DeclareLaunchArgument(
+            'hallway', default_value='false', choices=['true', 'false'],
+            description='Replace the lab door with a 1 m wide hallway with four turns.'),
         DeclareLaunchArgument('use_imu', default_value='true'),
         DeclareLaunchArgument('gui', default_value='true'),
         DeclareLaunchArgument('use_rviz', default_value='true'),

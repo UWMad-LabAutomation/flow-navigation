@@ -20,6 +20,13 @@ gap. See [the rail section](src/robot_navigation/README.md#vertical-rail-travel-
 and the [evidence](Progress_Reports/rail_travel_2026-12-19/README.md). These checks
 were headless; the hardware rail and the unified robot API are not connected.
 
+## Using it on the LinearBot
+
+**Not possible yet.** There is no base bridge to the Pi, no hardware launch, no
+camera driver launch and no velocity-based rail control. See the
+[readiness report](Progress_Reports/linearbot_readiness_2026-12-19/README.md) for
+the full list and the hardware facts from the i2rt documentation.
+
 ## Run the simulation
 
 The development environment is Ubuntu 24.04 / WSL2, ROS 2 Jazzy, Gazebo Harmonic
@@ -72,13 +79,23 @@ For new checkouts, run `python3 src/robot_simulation/scripts/import_lab_scene.py
 before building. See [lab setup and example poses](src/robot_navigation/README.md#rolling-mill-lab)
 and [Gazebo test results](Progress_Reports/lab_sim_2026-12-18/README.md).
 
+To test navigation without prior knowledge of the lab, with the door opened
+into a 1.5 m hallway with four turns and a live 2D grid from the camera:
+
+```bash
+ros2 launch robot_navigation lab_sim.py slam:=true hallway:=true \
+  spawn_x:=-2.6 spawn_y:=0.9 spawn_yaw:=-1.5708
+```
+
+See [the test notes](src/robot_navigation/README.md#unknown-lab-test-simulation-only).
+
 ### Generated maze
 
 Launch a random maze with both interfaces visible:
 
 ```bash
 ros2 launch robot_navigation maze_navigation_launch.py \
-  sensor:=camera camera_backend:=cpu camera_fps:=10 \
+  camera_fps:=10 \
   use_imu:=true gui:=true use_rviz:=true
 ```
 
@@ -114,7 +131,7 @@ For a supplied environment, use absolute paths to a matching world and map:
 ```bash
 ros2 launch robot_navigation navigation_launch.py \
   world:=/absolute/path/to/world.sdf map:=/absolute/path/to/map.yaml \
-  sensor:=camera camera_backend:=cpu camera_fps:=10 \
+  camera_fps:=10 \
   use_imu:=true gui:=true use_rviz:=true
 ```
 
@@ -188,7 +205,7 @@ before rebuilding so the meshes match these bounds.
 
 Only the forward Gemini 335L provides navigation depth. The D405 models
 have no navigation sensors or publishers. Camera
-mode uses only camera-derived `/scan`; no LiDAR runs in the default configuration.
+mode uses only camera-derived `/scan`.
 
 | Setting | Default |
 | --- | --- |
@@ -196,9 +213,8 @@ mode uses only camera-derived `/scan`; no LiDAR runs in the default configuratio
 | Optical depth limits | 0.25-6.0 m, using the manufacturer's ideal range as simulation clipping policy |
 | Mount reference | Provisional `(0.3075, 0, 0.3205)` m on the deck, front flush with the carriage |
 | Pitch | Auto selects level at this height. The lower view edge meets the floor at X ≈ 0.81 m |
-| CPU sampling | 80 x 45 rays; independent of depth image resolution |
+| CPU sampling | 80 x 45 rays; independent of the real camera's image resolution |
 | Requested camera rate | 30 Hz simulation time by default; the interactive command above requests 10 Hz |
-| Physical/rendered image profile | 1280 x 800 at a requested 30 FPS |
 
 The simplified camera housing is 0.027 x 0.124 x 0.029 m in camera X/Y/Z.
 Its nominal centered optical reference is an approximation; the physical left
@@ -208,8 +224,8 @@ chosen clip does not claim that full range. See the [Gemini 335L specifications]
 and [datasheet](https://www.orbbec.com/wp-content/uploads/2025/06/Gemini-330-series-Datasheet-V1.6.pdf).
 
 CPU rays query current collision geometry, including inserted/moving objects,
-and publish synthetic PointCloud2. CPU mode creates no rendered depth sensor,
-depth images or CameraInfo. It approximates geometric coverage/occlusion;
+and publish synthetic PointCloud2. The simulation creates no rendered depth
+sensor, depth images or CameraInfo. It approximates geometric coverage/occlusion;
 sparse rays and ideal surfaces do not reproduce all stereo noise, holes,
 lighting effects or thin-object detections.
 
@@ -222,10 +238,7 @@ holonomic motion.
 holds the rail and camera with fixed joints; elevator motion and
 actuated camera tilt are not modeled. Pose overrides do not resize the fixed
 Nav2 footprint; update that footprint if a new camera pose extends beyond
-the default envelope. The optional `camera_backend:=render`
-uses the separate [local projection correction](src/robot_simulation/README.md#local-projection-correction).
-It is unnecessary for CPU sensing or physical Orbbec data. `sensor:=lidar`
-is retained only as a legacy simulation option.
+the default envelope.
 
 ## Completed demonstrations
 
@@ -233,24 +246,12 @@ The [December 18 maze test](Progress_Reports/maze_obstacles_2026-12-18/README.md
 recreated two unmapped cylinders in seed 4230490790. The robot passed both
 and retained their marks through a separate blocked-corridor recovery.
 
-The [November rail-update report](Progress_Reports/rail_update_2026-11-09/README.md)
-records the corrected rail orientation, upright and camera placement. The
-[first November 9 model-update report](Progress_Reports/model_update_2026-11-09/README.md)
-contains checks of the earlier rail geometry and does not validate this correction.
-
-The figures below are recorded simulation evidence from the previous geometry
-and D435i profile. They predate the November 9, 2026 model/camera update and do
-not validate its navigation behavior or physical hardware.
-
 | Demonstration | Result | Evidence |
 | --- | --- | --- |
 | Sideways approach and obstacle clearing | A 5 cm grid, a heading-preserving approach and a moving-box costmap check in Gazebo. | [Test details](Progress_Reports/sideways_2026-12-18/README.md) |
-| Hybrid A* start/goal cases | Four planned paths passed interpolated footprint checks in a custom Gazebo obstacle map. Screenshots are actual RViz captures; the robot was not driven from each virtual start. | [Cases and screenshots](Progress_Reports/path_planning_evidence_2026-11-01/README.md) |
-| Visible holonomic navigation | Three planning queries and three navigation goals passed with an inserted obstacle. Peak command speed 0.63 m/s, peak lateral command 0.1059 m/s, measured lateral travel 0.488 m. Sole `/scan` publisher: `camera_to_scan`. | [Summary](Progress_Reports/holonomic_navigation_2026-11-01/validation_summary.json), [motion plot](Progress_Reports/holonomic_navigation_2026-11-01/paths_and_navigation.png) |
-| IMU/EKF simulation accuracy | Timestamp-matched 24.035 s physics check: maximum EKF position error 9.03 mm and heading error 0.116 degrees. Configured simulation noise, not hardware calibration. | [Accuracy data](Progress_Reports/forward_navigation_2026-10-28/imu_accuracy_summary.json) |
-| Visible maze performance | Equivalent wall merging reduced 242 boxes to 126 for one seed; short-window real-time factor improved from about 0.34 to 0.60. | [Measurements](Progress_Reports/gui_rendering_2026-10-28/maze_performance.json) |
 
-![Four Hybrid A* paths shown in RViz](Progress_Reports/path_planning_evidence_2026-11-01/all_paths_rviz.png)
+Reports from before 2026-12-18 described earlier robot geometry and were
+removed; they remain in git history.
 
 Reproduce the controlled navigation course from a sourced workspace, using a
 new output directory and an unused ROS domain:
@@ -261,9 +262,7 @@ python3 src/robot_navigation/scripts/validate_holonomic_navigation.py \
 ```
 
 This checker opens Gazebo and RViz, runs its isolated test and shuts down its
-own launch after recording results. The relocated screenshot helper in
-`Progress_Reports` contains original session paths/PIDs; use its saved evidence
-as the record rather than treating it as the normal navigation launcher.
+own launch after recording results.
 
 ### Open limitations
 
@@ -299,15 +298,15 @@ values remain provisional.
    hardware measurements; no SLAM implementation is marked complete here.
 4. **Complete physical bringup and calibration.** Connect real Gemini 335L
    PointCloud2/IMU data, measured sensor/elevator transforms, wheel odometry
-   and the FLOW CAN bridge. Validate the real robot before treating simulation
+   and an `i2rt` `FlowBaseClient` bridge to the Pi. Validate the real robot before treating simulation
    tuning as hardware calibration. The target sensing contract remains
    Gemini 335L -> Orbbec ROS driver -> PointCloud2 -> camera_to_scan -> `/scan` -> Nav2.
 5. **Articulate the lift and YAM arms.** Extend the fixed travel geometry with
    measured geometry, joints,
    collisions and configuration-dependent sensor transforms. Account for the
-   arm/rail envelope and mass distribution, then implement navigation and
-   manipulation handoff. Navigation controls base vx/vy/yaw; manipulation/VLA
-   controls the rail and arms.
+   arm/rail envelope and mass distribution. Navigation owns the base, rail and
+   arm posture by default; manipulation/VLA gets the rail and arms through the
+   handoff.
 
 The deployment target is Jetson Thor. Keep navigation CPU-oriented so GPU
 resources remain available for vision/manipulation and the chosen SLAM system.
@@ -325,7 +324,7 @@ resources remain available for vision/manipulation and the chosen SLAM system.
 | [robot_mppi_critics](src/robot_mppi_critics/README.md) | Forward-travel preference for MPPI |
 | [robot_state_estimation](src/robot_state_estimation/README.md) | Wheel/gyro EKF configuration, launch and accuracy checks |
 | [third_party](src/third_party/README.md) | Vendored pointcloud_to_laserscan 2.0.2 |
-| [Progress_Reports](Progress_Reports/robot_navigation_progress_report.txt) | Progress notes, measurements, plots and screenshots |
+| [Progress_Reports](Progress_Reports) | Test reports, measurements, plots and screenshots |
 | [AGENTS.md](AGENTS.md) | Project context, change policy, current status and implementation guidance |
 
 Project packages declare Apache-2.0. The vendored pointcloud_to_laserscan

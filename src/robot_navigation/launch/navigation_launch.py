@@ -8,7 +8,7 @@ from launch import LaunchDescription
 from launch.actions import DeclareLaunchArgument, IncludeLaunchDescription, OpaqueFunction
 from launch.conditions import IfCondition
 from launch.launch_description_sources import PythonLaunchDescriptionSource
-from launch.substitutions import EqualsSubstitution, IfElseSubstitution, LaunchConfiguration
+from launch.substitutions import LaunchConfiguration
 from launch_ros.actions import Node
 from launch_ros.parameter_descriptions import ParameterValue
 
@@ -31,6 +31,9 @@ def _navigation_servers(context, common_parameters, tf_remappings):
         if not os.path.isfile(primitives):
             raise FileNotFoundError(f'Missing Nav2 Omni primitives at {primitives}')
         lattice.append({'GridBased.lattice_filepath': primitives})
+    if LaunchConfiguration('slam').perform(context) == 'true':
+        # A live map starts empty, so routes must be allowed through unseen space.
+        lattice.append({'GridBased.allow_unknown': True})
 
     controller_server = Node(
         package='nav2_controller',
@@ -53,11 +56,35 @@ def _navigation_servers(context, common_parameters, tf_remappings):
     return [controller_server, planner_server]
 
 
+def _localization(context, common_parameters, tf_remappings, map_nodes):
+    """Use a saved map with AMCL, or build the map while driving. Never both."""
+    slam = LaunchConfiguration('slam').perform(context) == 'true'
+    names = ['map_server', 'amcl']
+    if slam:
+        names = ['slam_toolbox']
+        map_nodes = [Node(
+            package='slam_toolbox', executable='async_slam_toolbox_node', name='slam_toolbox',
+            parameters=[
+                os.path.join(get_package_share_directory('robot_navigation'),
+                             'config', 'slam_mapping.yaml'),
+                common_parameters[1], {'use_lifecycle_manager': True},
+            ],
+            remappings=tf_remappings, output='screen',
+        )]
+    autostart = LaunchConfiguration('autostart').perform(context) == 'true'
+    return map_nodes + [Node(
+        package='nav2_lifecycle_manager', executable='lifecycle_manager',
+        name='lifecycle_manager_localization',
+        parameters=[{'autostart': autostart, 'node_names': names},
+                    common_parameters[1]],
+        output='screen',
+    )]
+
+
 def generate_launch_description():
     """Return a complete map-based navigation launch description."""
     navigation_share = get_package_share_directory('robot_navigation')
     simulation_share = get_package_share_directory('robot_simulation')
-    nav2_share = get_package_share_directory('nav2_bringup')
 
     map_file = LaunchConfiguration('map')
     params_file = LaunchConfiguration('params_file')
@@ -73,7 +100,6 @@ def generate_launch_description():
     common_parameters = [params_file, sim_time_parameter]
 
     tf_remappings = [('/tf', 'tf'), ('/tf_static', 'tf_static')]
-    lifecycle_localization = ['map_server', 'amcl']
     lifecycle_navigation = [
         'controller_server',
         'planner_server',
@@ -110,9 +136,7 @@ def generate_launch_description():
         output='screen',
     )
 
-    camera = EqualsSubstitution(LaunchConfiguration('sensor'), 'camera')
     localization_scan = Node(
-        condition=IfCondition(camera),
         package='robot_navigation',
         executable='localization_scan',
         name='localization_scan',
@@ -131,7 +155,7 @@ def generate_launch_description():
             'initial_pose.y': ParameterValue(LaunchConfiguration('initial_y'), value_type=float),
             'initial_pose.yaw': ParameterValue(LaunchConfiguration('initial_yaw'),
                                                value_type=float),
-            'scan_topic': IfElseSubstitution(camera, 'scan_localization', 'scan'),
+            'scan_topic': 'scan_localization',
         }],
         remappings=tf_remappings,
         output='screen',
@@ -204,20 +228,6 @@ def generate_launch_description():
         output='screen',
     )
 
-    localization_manager = Node(
-        package='nav2_lifecycle_manager',
-        executable='lifecycle_manager',
-        name='lifecycle_manager_localization',
-        parameters=[
-            {
-                'autostart': ParameterValue(autostart, value_type=bool),
-                'node_names': lifecycle_localization,
-                'use_sim_time': ParameterValue(use_sim_time, value_type=bool),
-            },
-        ],
-        output='screen',
-    )
-
     navigation_manager = Node(
         package='nav2_lifecycle_manager',
         executable='lifecycle_manager',
@@ -250,10 +260,12 @@ def generate_launch_description():
             description='Forward Hybrid A* or 5 cm Omni lattice with lateral path tracking.',
         ),
         DeclareLaunchArgument(
+            'slam', default_value='false', choices=['true', 'false'],
+            description='Map while driving with slam_toolbox instead of map_server and AMCL.',
+        ),
+        DeclareLaunchArgument(
             'map',
-            default_value=os.path.join(
-                nav2_share, 'maps', 'tb3_sandbox.yaml'),
-            description='Absolute path to the imported map YAML file.',
+            description='Required: absolute path to the map YAML that matches the world.',
         ),
         DeclareLaunchArgument(
             'params_file',
@@ -302,9 +314,8 @@ def generate_launch_description():
         DeclareLaunchArgument('initial_yaw', default_value='0.0'),
         DeclareLaunchArgument('gz_gui_config', default_value=''),
         simulation,
-        map_server,
-        localization_scan,
-        amcl,
+        OpaqueFunction(function=_localization, args=[
+            common_parameters, tf_remappings, [map_server, localization_scan, amcl]]),
         OpaqueFunction(function=_navigation_servers, args=[common_parameters, tf_remappings]),
         smoother_server,
         behavior_server,
@@ -313,7 +324,6 @@ def generate_launch_description():
         velocity_smoother,
         planar_velocity_limiter,
         collision_monitor,
-        localization_manager,
         navigation_manager,
         rviz,
     ])

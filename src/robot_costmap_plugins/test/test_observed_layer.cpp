@@ -16,6 +16,19 @@ public:
   {
     resizeMap(60, 40, 0.05, 0.0, 0.0);
     setCost(20, 10, LETHAL_OBSTACLE);
+    enabled_ = true;
+    footprint_clearing_enabled_ = false;
+    combination_method_ = nav2_costmap_2d::CombinationMethod::Max;
+  }
+
+  // Merge into a map with a static wall cell at (30, 20), after marking hits.
+  nav2_costmap_2d::Costmap2D merged(std::vector<std::pair<int, int>> marks)
+  {
+    nav2_costmap_2d::Costmap2D master(60, 40, 0.05, 0.0, 0.0);
+    master.setCost(30, 20, LETHAL_OBSTACLE);
+    for (auto m : marks) {setCost(m.first, m.second, LETHAL_OBSTACLE);}
+    updateCosts(master, 0, 0, 60, 40);
+    return master;
   }
 
   void scan(int ms, std::vector<std::pair<float, float>> points)
@@ -98,5 +111,18 @@ TEST(Clearing, RollingWindowRetainsWorldCoordinates)
   map.scan(600, {{2, .525}});
   EXPECT_EQ(map.getCost(25, 10), FREE_SPACE);
   EXPECT_EQ(map.getCost(20, 10), LETHAL_OBSTACLE);
+}
+TEST(Marking, NeedsTwoScansAndIgnoresCellsBesideTheMap)
+{
+  Layer map;
+  const std::vector<std::pair<float, float>> points{{1.025, 1.025}, {1.575, 1.025}};
+  map.scan(100, points);
+  auto first = map.merged({{20, 20}, {31, 20}});
+  EXPECT_EQ(first.getCost(20, 20), FREE_SPACE);
+  map.scan(600, points);
+  auto second = map.merged({{20, 20}, {31, 20}});
+  EXPECT_EQ(second.getCost(20, 20), LETHAL_OBSTACLE);
+  EXPECT_EQ(second.getCost(31, 20), FREE_SPACE);
+  EXPECT_EQ(map.getCost(31, 20), LETHAL_OBSTACLE);
 }
 }  // namespace

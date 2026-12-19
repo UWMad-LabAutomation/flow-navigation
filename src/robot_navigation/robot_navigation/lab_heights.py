@@ -27,10 +27,10 @@ def rectangles(travel):
         raise ValueError('Unexpected geometry. Recheck lab height bands.')
     # Wheel contacts extend to ±0.27 m. The shelf and Gemini extend to X=0.321.
     boxes = {
-        'Deck': (1, np.minimum(base[0], [-.27, -.27, 0]),
+        'Base': (1, np.minimum(base[0], [-.27, -.27, 0]),
                  np.maximum(base[1], [.27, .27, .35])),
         'Gemini': (1, np.array([.22, -.062, 0.]), np.array([.321, .062, .35])),
-        'Lift': (6, np.array([*mast[0][:2], .35]), mast[1]),
+        'Elevator': (6, np.array([*mast[0][:2], .35]), mast[1]),
         'Rail': (4, *rail),
     }
     for name, prefix in (('LeftArm', 'left_'), ('RightArm', 'right_'), ('Head', 'ego_')):
@@ -45,10 +45,9 @@ def rectangles(travel):
 
 
 def rail_model(travel):
-    """Read the lift data written beside the generated travel or manipulation model."""
+    """Read the lift data written beside the generated travel model."""
     travel = Path(travel)
-    path = travel.with_name('rail_manipulation.json' if travel.name == 'manipulation.xacro'
-                            else 'rail_travel.json')
+    path = travel.with_name('rail_travel.json')
     data = json.loads(path.read_text())
     stroke, position = float(data['stroke_m']), float(data['position_m'])
     if not (math.isfinite(stroke + position) and 0 < position < stroke):

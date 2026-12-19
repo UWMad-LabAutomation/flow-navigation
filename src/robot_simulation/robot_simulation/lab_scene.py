@@ -10,6 +10,7 @@ from pathlib import Path
 import xml.etree.ElementTree as ET
 
 import numpy as np
+from robot_simulation.hallway import add_hallway, FLOOR, WALL
 from scipy.spatial import ConvexHull
 from scipy.spatial.transform import Rotation
 
@@ -116,6 +117,10 @@ def add_geometry(link, source, pose, assets, name):
             ET.SubElement(target, 'uri').text = path.as_uri()
         else:
             ET.SubElement(target, key).text = value
+    if source.tag == 'visual' and source.get('name') == WALL:
+        material = ET.SubElement(item, 'material')
+        for key in ('ambient', 'diffuse'):
+            ET.SubElement(material, key).text = '0.5 0.5 0.5 1'
 
 
 def _group_hardware(room, parts, grid, origin, layers):
@@ -152,7 +157,8 @@ def _group_hardware(room, parts, grid, origin, layers):
     return grouped
 
 
-def generate_lab(worlds, output, spawn, show_ceiling=False, full_collisions=False):
+def generate_lab(worlds, output, spawn, show_ceiling=False, full_collisions=False,
+                 hallway=False):
     """Generate a private per-launch world and map without changing imported assets."""
     worlds = Path(worlds).resolve()
     assets = worlds / 'lab_twin'
@@ -162,6 +168,10 @@ def generate_lab(worlds, output, spawn, show_ceiling=False, full_collisions=Fals
             'and rebuild robot_simulation to install the lab assets.')
     robot = ET.parse(assets / URDF)
     transforms = link_transforms(robot)
+    output = Path(output)
+    output.mkdir(parents=True, exist_ok=True)
+    if hallway:
+        add_hallway(robot.getroot(), assets, output)
     ET.register_namespace('gz', 'http://gazebosim.org/schema')
     tree = ET.parse(worlds / 'flow_base.sdf')
     world = tree.find('world')
@@ -175,6 +185,7 @@ def generate_lab(worlds, output, spawn, show_ceiling=False, full_collisions=Fals
     room = ET.SubElement(model, 'link', name='room')
     floor = None
     parts = []
+    extension = []
     for link in robot.findall('link'):
         frame = transforms[link.get('name')]
         for kind in ('visual', 'collision'):
@@ -193,10 +204,14 @@ def generate_lab(worlds, output, spawn, show_ceiling=False, full_collisions=Fals
                             raise ValueError('Expected lab floor at z=0')
                         floor = vertices
                         room[-1].append(surface)
+                    elif source.get('name') == FLOOR:
+                        room[-1].append(surface)
+                        extension.append(vertices)
                     else:
                         parts.append((link.get('name'), room[-1], vertices))
     if floor is None:
         raise ValueError('Missing lab floor')
+    floor = np.vstack([floor, *extension])
     grid, origin = occupancy((xyz for _, _, xyz in parts), floor)
     # Keep the complete /map for localization. Bits identify occupied height bands.
     layers = np.zeros_like(grid)
@@ -222,8 +237,6 @@ def generate_lab(worlds, output, spawn, show_ceiling=False, full_collisions=Fals
     base = world.find("model[@name='flow_base']")
     z = base.findtext('pose').split()[2]
     base.find('pose').text = f'{x} {y} {z} 0 0 {yaw}'
-    output = Path(output)
-    output.mkdir(parents=True, exist_ok=True)
     np.save(output / 'bands.npy', layers)
     with (output / 'lab_bounds.txt').open('w') as stream:
         for name, lo, hi in bounds:

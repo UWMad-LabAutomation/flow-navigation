@@ -25,7 +25,7 @@ def test_lab_launch_defaults(monkeypatch, tmp_path):
     args = context.launch_configurations
     assert context.environment['LIBGL_ALWAYS_SOFTWARE'] == '1'
     for name, value in {
-            'planner': 'omni', 'sensor': 'camera', 'camera_backend': 'cpu',
+            'planner': 'omni', 'slam': 'false', 'hallway': 'false',
             'camera_fps': '10', 'use_imu': 'true', 'gui': 'true', 'use_rviz': 'true',
             'full_collisions': 'false', 'show_ceiling': 'false'}.items():
         assert args[name] == value

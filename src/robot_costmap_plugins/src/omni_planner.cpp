@@ -7,6 +7,7 @@
 #include "nav2_core/planner_exceptions.hpp"
 #include "pluginlib/class_list_macros.hpp"
 #include "pluginlib/class_loader.hpp"
+#include "robot_costmap_plugins/body_search.hpp"
 #include "robot_costmap_plugins/sidestep.hpp"
 #include "robot_costmap_plugins/height_map.hpp"
 #include "robot_costmap_plugins/lift_listener.hpp"
@@ -28,7 +29,8 @@ public:
     if (!node->has_parameter(param)) {node->declare_parameter(param, std::string(""));}
     heights_.load(node->get_parameter(param).as_string());
     lift_.attach(node, &heights_);
-    clock_ = parent.lock()->get_clock();
+    clock_ = node->get_clock();
+    logger_ = node->get_logger();
     lattice_ = loader_.createSharedInstance("nav2_smac_planner::SmacPlannerLattice");
     lattice_->configure(parent, name, tf, map);
   }
@@ -91,6 +93,38 @@ public:
         if (!direct.poses.empty()) {return direct;}
       }
     }
+    try {
+      return latticePlan(start, goal, cancel_checker);
+    } catch (const nav2_core::PlannerCancelled &) {
+      throw;
+    } catch (const nav2_core::PlannerException &) {
+      if (!heights_.active()) {throw;}
+      // Last resort: search again with the whole body checked at every move.
+      std::lock_guard<nav2_costmap_2d::Costmap2D::mutex_t> lock(*grid->getMutex());
+      heights_.refresh(*grid);
+      auto around = bodySearch(heights_, start, goal, cancel_checker);
+      if (cancel_checker()) {throw nav2_core::PlannerCancelled("Planning cancelled");}
+      if (!around.poses.empty()) {
+        around = checked(around, true);
+        if (!around.poses.empty()) {
+          RCLCPP_INFO(logger_, "Using the full-body fallback route (%zu poses)", around.poses.size());
+          return around;
+        }
+      }
+      throw;
+    }
+  }
+
+private:
+  HeightMap heights_;
+  LiftListener lift_;
+
+  nav_msgs::msg::Path latticePlan(
+    const geometry_msgs::msg::PoseStamped & start,
+    const geometry_msgs::msg::PoseStamped & goal,
+    const std::function<bool()> & cancel_checker)
+  {
+    auto * grid = map_->getCostmap();
     auto path = lattice_->createPlan(start, goal, cancel_checker);
     if (!heights_.active() || path.poses.empty()) {return path;}
     std::lock_guard<nav2_costmap_2d::Costmap2D::mutex_t> lock(*grid->getMutex());
@@ -109,10 +143,6 @@ public:
       throw;
     }
   }
-
-private:
-  HeightMap heights_;
-  LiftListener lift_;
 
   nav_msgs::msg::Path checked(nav_msgs::msg::Path path, bool allow_detour = false)
   {
@@ -147,6 +177,7 @@ private:
   std::shared_ptr<nav2_core::GlobalPlanner> lattice_;
   std::shared_ptr<nav2_costmap_2d::Costmap2DROS> map_;
   rclcpp::Clock::SharedPtr clock_;
+  rclcpp::Logger logger_{rclcpp::get_logger("omni_planner")};
 };
 }  // namespace robot_costmap_plugins
 

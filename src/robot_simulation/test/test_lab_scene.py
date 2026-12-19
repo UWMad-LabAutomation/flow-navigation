@@ -9,6 +9,9 @@ import xml.etree.ElementTree as ET
 
 import numpy as np
 import pytest
+from robot_simulation.hallway import (
+    CENTERLINE, corridor_rectangles, DOOR_X, wall_rectangles,
+)
 from robot_simulation.lab_scene import (
     check_spawn, collision_vertices, generate_lab, link_transforms, occupancy, RESOLUTION,
     URDF, vector,
@@ -104,3 +107,18 @@ def test_imported_lab(tmp_path, full):
         check_spawn(grid, origin, (x, -.85, math.pi / 2), FOOTPRINT, .02)
     with pytest.raises(ValueError, match='overlaps'):
         check_spawn(grid, origin, (0, -.967, math.pi / 2), FOOTPRINT, .02)
+
+
+def test_hallway_opens_the_door_and_turns_four_times():
+    """Keep a 1.5 m clear route with four turns, enclosed except at the door."""
+    turns = [np.subtract(b, a) for a, b in zip(CENTERLINE, CENTERLINE[1:])]
+    assert sum(abs(a @ b) < 1e-9 for a, b in zip(turns, turns[1:])) >= 4
+    walls = wall_rectangles()
+    for x0, y0, x1, y1 in corridor_rectangles():
+        assert min(x1 - x0, y1 - y0) == pytest.approx(1.5)
+        for a0, b0, a1, b1 in walls:
+            assert not (x0 + 1e-6 < a1 and a0 < x1 - 1e-6 and
+                        y0 + 1e-6 < b1 and b0 < y1 - 1e-6)
+    # The first leg starts exactly at the outer face of the 1.5 m door opening.
+    first = corridor_rectangles()[0]
+    assert (first[0], first[2]) == pytest.approx(DOOR_X)

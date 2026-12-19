@@ -24,18 +24,17 @@
       <render_engine>ogre2</render_engine>
     </plugin>
 
+    <!-- Even overhead lighting without shadows. -->
+    <scene>
+      <ambient>0.8 0.8 0.8 1</ambient>
+      <shadows>false</shadows>
+    </scene>
     <light type="directional" name="sun">
-      <cast_shadows>true</cast_shadows>
+      <cast_shadows>false</cast_shadows>
       <pose>0 0 10 0 0 0</pose>
-      <diffuse>1 1 1 1</diffuse>
-      <specular>0.5 0.5 0.5 1</specular>
-      <attenuation>
-        <range>1000</range>
-        <constant>0.9</constant>
-        <linear>0.01</linear>
-        <quadratic>0.001</quadratic>
-      </attenuation>
-      <direction>-0.5 0.1 -0.9</direction>
+      <diffuse>0.7 0.7 0.7 1</diffuse>
+      <specular>0.1 0.1 0.1 1</specular>
+      <direction>0 0 -1</direction>
     </light>
 
     <model name="ground_plane">
@@ -113,51 +112,6 @@
           </geometry>
         </collision>
       </link>
-
-      <!-- A planar lidar gives AMCL and both Nav2 costmaps obstacle data. -->
-      <link name="laser_link">
-        <pose>0 0 0.220 0 0 0</pose>
-        <inertial>
-          <mass>0.01</mass>
-          <inertia>
-            <ixx>0.000001</ixx>
-            <iyy>0.000001</iyy>
-            <izz>0.000001</izz>
-          </inertia>
-        </inertial>
-        <sensor name="laser" type="gpu_lidar">
-          <topic>/model/flow_base/scan</topic>
-          <update_rate>10</update_rate>
-          <lidar>
-            <scan>
-              <horizontal>
-                <samples>360</samples>
-                <resolution>1</resolution>
-                <min_angle>-3.14159265</min_angle>
-                <max_angle>3.14159265</max_angle>
-              </horizontal>
-              <vertical>
-                <samples>1</samples>
-                <resolution>1</resolution>
-                <min_angle>0</min_angle>
-                <max_angle>0</max_angle>
-              </vertical>
-            </scan>
-            <range>
-              <min>0.12</min>
-              <max>12.0</max>
-              <resolution>0.01</resolution>
-            </range>
-          </lidar>
-          <alwaysOn>true</alwaysOn>
-          <visualize>true</visualize>
-        </sensor>
-      </link>
-
-      <joint name="base_link_to_laser_link" type="fixed">
-        <parent>base_link</parent>
-        <child>laser_link</child>
-      </joint>
 
       <!--
         Each wheel uses anisotropic friction to approximate mecanum rollers.

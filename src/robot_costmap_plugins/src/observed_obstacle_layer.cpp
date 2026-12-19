@@ -15,6 +15,8 @@ void ObservedObstacleLayer::reset()
 {
   std::lock_guard<mutex_t> lock(*getMutex());
   pending_.clear();
+  previous_hits_.clear();
+  confirmed_.clear();
   last_stamp_ = -1;
   ObstacleLayer::reset();
 }
@@ -32,12 +34,14 @@ void ObservedObstacleLayer::raytraceFreespace(
   if (stamp == last_stamp_) {return;}
   if (stamp < last_stamp_ || stamp - last_stamp_ > 1000000000LL) {
     pending_.clear();
+    previous_hits_.clear();
   }
   last_stamp_ = stamp;
   const double ox = obs.origin_.x, oy = obs.origin_.y;
   unsigned int sx, sy;
   if (cloud.data.empty() || !worldToMap(ox, oy, sx, sy)) {
     pending_.clear();
+    previous_hits_.clear();
     return;
   }
 
@@ -78,6 +82,7 @@ void ObservedObstacleLayer::raytraceFreespace(
           double wx, wy;
           mapToWorld(i, j, wx, wy);
           setCost(i, j, FREE_SPACE);
+          confirmed_.erase({col + i, row + j});
           touch(wx, wy, min_x, min_y, max_x, max_y);
         }
       }
@@ -95,9 +100,57 @@ void ObservedObstacleLayer::raytraceFreespace(
     double wx, wy;
     mapToWorld(i, j, wx, wy);
     setCost(i, j, FREE_SPACE);
+    confirmed_.erase(key);
     touch(wx, wy, min_x, min_y, max_x, max_y);
   }
   pending_.swap(crossed);
+
+  // Confirm hits also seen within one cell in the previous scan.
+  for (const auto & hit : hits) {
+    for (int di = -1; di <= 1; ++di) {
+      for (int dj = -1; dj <= 1; ++dj) {
+        if (previous_hits_.count({hit.first + di, hit.second + dj})) {
+          confirmed_.insert(hit);
+        }
+      }
+    }
+  }
+  previous_hits_.swap(hits);
+}
+
+void ObservedObstacleLayer::updateCosts(
+  nav2_costmap_2d::Costmap2D & master_grid, int min_i, int min_j, int max_i, int max_j)
+{
+  using nav2_costmap_2d::LETHAL_OBSTACLE;
+  std::lock_guard<mutex_t> lock(*getMutex());
+  const int64_t col = std::llround(origin_x_ / resolution_);
+  const int64_t row = std::llround(origin_y_ / resolution_);
+  const int width = size_x_, height = size_y_;
+  // The master grid holds only the earlier (static map) layers at this point.
+  const auto beside_map = [&](int i, int j) {
+      if (master_grid.getCost(i, j) == LETHAL_OBSTACLE) {return false;}
+      for (int u = std::max(0, i - 1); u <= std::min(width - 1, i + 1); ++u) {
+        for (int v = std::max(0, j - 1); v <= std::min(height - 1, j + 1); ++v) {
+          if (master_grid.getCost(u, v) == LETHAL_OBSTACLE) {return true;}
+        }
+      }
+      return false;
+    };
+  // Hide untrusted marks for this merge only; they stay in the layer.
+  std::vector<unsigned int> hidden;
+  for (int j = std::max(0, min_j); j < std::min(height, max_j); ++j) {
+    for (int i = std::max(0, min_i); i < std::min(width, max_i); ++i) {
+      const unsigned int index = getIndex(i, j);
+      if (costmap_[index] == LETHAL_OBSTACLE &&
+        (!confirmed_.count({col + i, row + j}) || beside_map(i, j)))
+      {
+        hidden.push_back(index);
+        costmap_[index] = nav2_costmap_2d::NO_INFORMATION;
+      }
+    }
+  }
+  ObstacleLayer::updateCosts(master_grid, min_i, min_j, max_i, max_j);
+  for (const unsigned int index : hidden) {costmap_[index] = LETHAL_OBSTACLE;}
 }
 }  // namespace robot_costmap_plugins
 

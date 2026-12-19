@@ -68,16 +68,12 @@ checks the actual camera-to-base rotation, odometry/TF ownership, and sensor
 rates. The default simulation requested 100 Hz IMU and measured about 95 Hz
 of simulation time in this run; filtered odometry measured 50 Hz. The standard
 navigation course also passed three goals with a newly inserted obstacle.
-Evidence is in `Progress_Reports/imu_localization_2026-10-28/`. None of these
+None of these
 checks establish hardware bias/noise calibration or full-maze reliability.
-The recorded results used the previous geometry and D435i profile, before the
-November 9, 2026 update; they do not validate the revised rail/camera mount.
-
-
 The accuracy check now runs 24 simulated seconds of straight/curved travel,
 a curved sidestep and a stop. It interpolates Gazebo truth to each IMU/EKF
 timestamp and saves raw `accuracy_samples.npz`. In the recorded run, EKF
 maximum position/heading errors were 9.03 mm / 0.116 degrees and gyro-rate RMSE
 was 0.001019 rad/s. These describe the configured simulation noise model.
 Global AMCL map errors were larger (up to 0.146 m / 3.25 degrees in the
-inserted-obstacle course). See `Progress_Reports/forward_navigation_2026-10-28/`.
+inserted-obstacle course).

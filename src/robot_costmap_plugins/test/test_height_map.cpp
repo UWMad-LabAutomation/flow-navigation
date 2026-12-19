@@ -18,7 +18,7 @@ HeightMap scene(int mask, Costmap2D & grid)
   std::stringstream input;
   input << "60 60 -1.5 -1.5 2 -0.75 0.25\n";
   for (int bit : {1, 4}) {
-    input << (bit == 1 ? "Deck 0 0 .293 .29 0 .35 0 " : "Arm .169 0 .183 .4 .88 1.7 0 ");
+    input << (bit == 1 ? "Base 0 0 .293 .29 0 .35 0 " : "Arm .169 0 .183 .4 .88 1.7 0 ");
     input << "1\nfixture .025 " << (mask & bit ? .475 : 1.4) << " .025 .025 0 2\n";
   }
   for (int i = 0; i < 3600; ++i) {input << (i == 39 * 60 + 30 ? mask : 0) << " ";}
@@ -119,7 +119,7 @@ HeightMap corridor(Costmap2D & grid, bool open)
 {
   std::stringstream input;
   input << "60 60 -1.5 -1.5 1 -0.75 0.25\n"
-        << "Deck 0 0 .29 .29 0 .35 0 4\n"
+        << "Base 0 0 .29 .29 0 .35 0 4\n"
         << "north -.75 .53 .75 .2 0 .35\n"
         << "south -.75 -.53 .75 .2 0 .35\n"
         << "north_far .75 .53 .75 .2 " << (open ? 5 : 0) << " " << (open ? 6 : .35) << "\n"
