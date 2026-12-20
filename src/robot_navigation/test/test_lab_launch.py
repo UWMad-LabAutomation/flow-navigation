@@ -25,10 +25,10 @@ def test_lab_launch_defaults(monkeypatch, tmp_path):
     args = context.launch_configurations
     assert context.environment['LIBGL_ALWAYS_SOFTWARE'] == '1'
     for name, value in {
-            'planner': 'omni', 'slam': 'false', 'hallway': 'false',
+            'planner': 'omni', 'slam': 'false', 'hallway': 'true', 'map': '', 'layers': 'true',
             'camera_fps': '10', 'use_imu': 'true', 'gui': 'true', 'use_rviz': 'true',
             'full_collisions': 'false', 'show_ceiling': 'false'}.items():
         assert args[name] == value
-    assert float(args['spawn_x']) == pytest.approx(-.75)
-    assert float(args['spawn_y']) == pytest.approx(-.85)
-    assert float(args['spawn_yaw']) == pytest.approx(math.pi / 2)
+    assert float(args['spawn_x']) == pytest.approx(-2.6)
+    assert float(args['spawn_y']) == pytest.approx(.9)
+    assert float(args['spawn_yaw']) == pytest.approx(-math.pi / 2)

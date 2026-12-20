@@ -68,11 +68,13 @@ From a sourced workspace with the private lab assets installed, run
 ros2 launch robot_navigation lab_sim.py
 ```
 
-This opens Gazebo and RViz, loads the full 2-Hi mill room as a static scene,
+This opens Gazebo and RViz, loads the full 2-Hi mill room with the 1.5 m hallway,
 initializes AMCL and waits for a **Nav2 Goal**. It defaults to software GL,
 Omni planning, a 10 Hz CPU camera and IMU fusion. The map uses 5 cm cells.
-The detailed Omni camera profile checks the deck, lift and folded arms at
-different heights. See the [simulated turn at the mill](Progress_Reports/height_navigation_2026-12-18/README.md)
+By default it also runs rail control, docks and the detailed Omni profile that
+checks the deck, lift and folded arms at different heights, using exact lab
+geometry the real robot will not have. See
+[what each command does](src/robot_navigation/README.md). See the [simulated turn at the mill](Progress_Reports/height_navigation_2026-12-18/README.md)
 for the tested pose and limitations.
 
 For new checkouts, run `python3 src/robot_simulation/scripts/import_lab_scene.py`
@@ -87,7 +89,8 @@ ros2 launch robot_navigation lab_sim.py slam:=true hallway:=true \
   spawn_x:=-2.6 spawn_y:=0.9 spawn_yaw:=-1.5708
 ```
 
-See [the test notes](src/robot_navigation/README.md#unknown-lab-test-simulation-only).
+See [the test notes](src/robot_navigation/README.md#unknown-lab-test-simulation-only),
+and [how to drive, save a map and navigate on it](src/robot_navigation/README.md#map-by-teleoperation-then-navigate-on-the-saved-map-simulation-only).
 
 ### Generated maze
 

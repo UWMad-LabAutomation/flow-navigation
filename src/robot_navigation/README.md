@@ -1,5 +1,23 @@
 # FLOW base navigation
 
+> **Read first: `lab_sim.py` knows more than the real robot will.** With the
+> default `layers:=true`, the height checks and rail clearance use the exact 3D
+> geometry of the mill, taken from the lab model. A real 2D SLAM grid has no
+> heights. `layers:=false` is closer to reality, but its 2D map is still generated
+> from that geometry. The closest to reality is mapping with the camera and
+> navigating on your saved map. None of these is validation on hardware.
+
+| Command | What it does |
+| --- | --- |
+| `ros2 launch robot_navigation lab_sim.py` | Default. Lab and hallway, generated 2D map, Omni, LinearBot model, **height layers, rail control and docks on**. |
+| `ros2 launch robot_navigation lab_sim.py layers:=false` | Same map and model, flat footprint only. No exact part heights, rail control or docks. |
+| `ros2 launch robot_navigation lab_sim.py slam:=true` | Starts with an empty map and builds a flat 2D grid from the camera while driving. Layers off. |
+| `ros2 launch robot_navigation lab_sim.py map:=$HOME/robot_ws/maps/lab.yaml` | Navigates on a grid you saved from `slam:=true`. Layers off. Use the spawn it was mapped from. |
+| `ros2 launch robot_navigation lab_sim.py planner:=hybrid` | Forward-facing Hybrid A* instead of Omni. Layers off. |
+| `ros2 launch robot_navigation lab_sim.py hallway:=false` | The closed lab, without the hallway. |
+
+To drive and save a map, see [teleoperation mapping](#map-by-teleoperation-then-navigate-on-the-saved-map-simulation-only).
+
 This package starts the simulated FLOW base, camera-only sensing, Nav2 and
 RViz. By default Smac Hybrid A* plans global paths and CPU-based MPPI in
 **Omni** mode follows them with forward-facing travel and lateral avoidance.
@@ -72,10 +90,14 @@ camera_fps:=10 use_imu:=true gui:=true use_rviz:=true`. To use the normal
 graphics selection instead, pass `software_gl:=0`. The stock maze defaults
 are unchanged.
 
-The lab's world origin and Nav2 map coordinates coincide. The robot starts
-at (-0.75, -0.85) m facing +Y, yaw π/2. The source scene's Y = -0.967 m
-places the padded rear edge inside a bench cell on the 5 cm map. The lab
-launch checks the padded start against the grid and sets AMCL X, Y and yaw
+The lab's world origin and Nav2 map coordinates coincide. By default the launch
+includes the hallway (`hallway:=true`), starts in open floor at (-2.6, 0.9) m
+facing the door (yaw -π/2), uses Omni with the detailed LinearBot model, and
+has the height layers, rail control and docks on (`layers:=true`). The older
+checks below were run without the hallway; to repeat them add
+`hallway:=false`, and unless a command gives its own spawn also
+`spawn_x:=-0.75 spawn_y:=-0.85 spawn_yaw:=1.5708`. The lab launch checks the
+padded start against the grid and sets AMCL X, Y and yaw
 automatically. Wait for both RViz status indicators to become active.
 No goal is sent on startup.
 
@@ -103,7 +125,7 @@ With the imported robot, Omni and camera, check the launch log for
 stop the previous simulation and start at the tested position.
 
 ```bash
-ros2 launch robot_navigation lab_sim.py spawn_x:=0.615 spawn_y:=-0.822 spawn_yaw:=1.333
+ros2 launch robot_navigation lab_sim.py hallway:=false spawn_x:=0.615 spawn_y:=-0.822 spawn_yaw:=1.333
 ```
 
 Once Nav2 is active, send this goal in a second sourced terminal.
@@ -148,7 +170,7 @@ For a turn in the open area, stop the previous launch and use the following
 start. Then set the RViz goal at (-1.45, 1.05) m with yaw +90°.
 
 ```bash
-ros2 launch robot_navigation lab_sim.py spawn_x:=-2.55 spawn_y:=0.55 spawn_yaw:=0.0
+ros2 launch robot_navigation lab_sim.py hallway:=false spawn_x:=-2.55 spawn_y:=0.55 spawn_yaw:=0.0
 ```
 
 The forward camera can lose the nearby mill inside its near clip and has
@@ -158,7 +180,7 @@ For a new checkout, follow the [one-time private asset import](../robot_simulati
 ## Vertical rail travel and handoff
 
 Needs the lab launch with height-aware checking (`Lab height-aware collision
-checking = True; rail control = True` in the log). The launch starts
+checking = True; rail control = True` in the log), which is the default. It starts
 `rail_controller`, `mode_manager` and `dock_manager`. Run each command below in a
 second sourced terminal in the same ROS domain.
 
@@ -424,8 +446,8 @@ ros2 launch robot_navigation lab_sim.py slam:=true hallway:=true \
   spawn_x:=-2.6 spawn_y:=0.9 spawn_yaw:=-1.5708
 ```
 
-- `hallway:=true` replaces the lab door with a 1.5 m opening into a 1.5 m wide
-  hallway with four turns and a dead end.
+- `hallway:=true` opens the lab door (1 m) into a 1.5 m wide hallway with four
+  turns, a 1 m opening at the far end and open floor around the outside.
 - `slam:=true` starts with an empty map. `slam_toolbox` builds a flat 2D grid from
   the camera scan. Lab heights, rail control, docks and AMCL are off. The map
   frame is the starting pose.
@@ -438,3 +460,42 @@ ros2 launch robot_navigation lab_sim.py slam:=true hallway:=true \
 The 1.5 m width has not been run. Headless runs on 2026-12-19 used a 1.0 m
 hallway: the robot touched walls while rotating, and the planner sometimes
 rejected its own pose, because its padded diagonal is 1.04 m.
+
+## Map by teleoperation, then navigate on the saved map (simulation only)
+
+Terminal 1, mapping:
+
+```bash
+ros2 launch robot_navigation lab_sim.py slam:=true hallway:=true \
+  spawn_x:=-2.6 spawn_y:=0.9 spawn_yaw:=-1.5708
+```
+
+Terminal 2, drive with the keyboard. `i`/`,` forward and back, `j`/`l` turn,
+`J`/`L` (with Shift) slide sideways, `k` stop:
+
+```bash
+ros2 run teleop_twist_keyboard teleop_twist_keyboard --ros-args \
+  -p speed:=0.2 -p turn:=0.5 -r cmd_vel:=cmd_vel_nav
+```
+
+When RViz shows the area you want, save it from terminal 2 while the launch is
+still running:
+
+```bash
+mkdir -p ~/robot_ws/maps
+ros2 run nav2_map_server map_saver_cli -f ~/robot_ws/maps/lab --free 0.196
+```
+
+Keep `--free 0.196`; the saver's default reloads unseen cells as free.
+
+Stop the launch, then navigate on the saved map with the **same spawn**, because
+the map's origin is the mapping run's starting pose:
+
+```bash
+ros2 launch robot_navigation lab_sim.py map:=$HOME/robot_ws/maps/lab.yaml \
+  hallway:=true spawn_x:=-2.6 spawn_y:=0.9 spawn_yaw:=-1.5708
+```
+
+This mode uses `map_server` and AMCL, the flat footprint, and no lab heights,
+rail control or docks. Routes may cross cells the camera never saw.
+

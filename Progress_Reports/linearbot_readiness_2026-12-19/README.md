@@ -14,12 +14,17 @@ Branch `12-19-2026-lab_sim-launch`. Everything here was done in simulation.
 - **Docking:** navigation goal tolerance now matches the dock (0.08 m, 0.08 rad).
 - **Unknown-lab test:** `lab_sim.py slam:=true hallway:=true` opens the lab door
   into a hallway with four turns and builds a flat 2D grid from the camera.
-- **Latest sim change:** hallway and door widened from 1.0 to 1.5 m, hallway walls
-  grey, even overhead light without shadows. Not run in Gazebo yet.
+- **Latest sim change:** hallway widened from 1.0 to 1.5 m with grey walls, a 1 m
+  door at each end, open floor outside, and even overhead light without shadows.
+  Not driven yet.
+
+- **Teleop mapping:** drive by keyboard with `slam:=true`, save the grid with
+  `map_saver_cli`, then navigate on it with `map:=<file>.yaml`. A headless run
+  into the first hallway leg passed both goals. Keyboard driving and RViz not run.
 
 ## Test results
 
-- 160 tests, 0 failures, 9 skipped, before the 1.5 m and lighting change.
+- 160 tests, 0 failures, 9 skipped, before the hallway and lighting changes.
 - Visible Gazebo/RViz runs by the user covered the dock 1 departure and the stray
   cell fix.
 - Headless hallway runs at **1.0 m width**: the best passed 6 of 8 goals through

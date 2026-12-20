@@ -31,8 +31,9 @@ def _navigation_servers(context, common_parameters, tf_remappings):
         if not os.path.isfile(primitives):
             raise FileNotFoundError(f'Missing Nav2 Omni primitives at {primitives}')
         lattice.append({'GridBased.lattice_filepath': primitives})
-    if LaunchConfiguration('slam').perform(context) == 'true':
-        # A live map starts empty, so routes must be allowed through unseen space.
+    if 'true' in (LaunchConfiguration('slam').perform(context),
+                  LaunchConfiguration('allow_unknown').perform(context)):
+        # A live or camera-built map has unseen cells that routes must be able to cross.
         lattice.append({'GridBased.allow_unknown': True})
 
     controller_server = Node(
@@ -262,6 +263,10 @@ def generate_launch_description():
         DeclareLaunchArgument(
             'slam', default_value='false', choices=['true', 'false'],
             description='Map while driving with slam_toolbox instead of map_server and AMCL.',
+        ),
+        DeclareLaunchArgument(
+            'allow_unknown', default_value='false', choices=['true', 'false'],
+            description='Let the Omni planner cross cells the map has never seen.',
         ),
         DeclareLaunchArgument(
             'map',

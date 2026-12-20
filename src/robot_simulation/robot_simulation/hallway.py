@@ -1,7 +1,7 @@
 # Copyright 2026 Zach Gaier
 # Licensed under the Apache License, Version 2.0.
 
-"""Replace the lab door with an opening into a 1.5 m wide hallway with four turns."""
+"""Open the lab door into a 1.5 m wide hallway with four turns and an open far end."""
 
 from itertools import product
 import xml.etree.ElementTree as ET
@@ -13,13 +13,14 @@ THICKNESS = 0.1
 WALL_HEIGHT = 2.0
 # Inner and outer faces of the lab's south wall, and the door opening in it.
 INNER_Y, OUTER_Y = -2.02, -2.22
-# Widened westward to the hallway width; the bench blocks widening to the east.
-DOOR_X = (-2.75, -1.25)
+DOOR_X = (-2.25, -1.25)
 # Corner points of the hallway centerline, starting at the door.
 CENTERLINE = (
-    (-2.0, OUTER_Y), (-2.0, -3.97), (0.75, -3.97), (0.75, -6.22),
+    (-1.75, OUTER_Y), (-1.75, -3.97), (0.75, -3.97), (0.75, -6.22),
     (-2.6, -6.22), (-2.6, -8.47),
 )
+# Open floor around the outside of the hallway walls.
+MARGIN = 2.0
 FLOOR = 'hallway_floor'
 WALL = 'hallway_wall'
 # Door panel, its trim and handle, in the pinned lab assets.
@@ -43,11 +44,20 @@ def corridor_rectangles():
     return rectangles
 
 
+def exit_rectangle():
+    """Return the gap in the far end wall, the same width as the lab door."""
+    x, y = CENTERLINE[-1]
+    half = (DOOR_X[1] - DOOR_X[0]) / 2
+    end = y - WIDTH / 2
+    return (x - half, end - THICKNESS, x + half, end)
+
+
 def wall_rectangles():
-    """Outline the union of the legs, leaving the lab end open."""
+    """Outline the union of the legs, leaving the lab end and the exit open."""
     free = corridor_rectangles()
     grown = [(x0 - THICKNESS, y0 - THICKNESS, x1 + THICKNESS, min(y1 + THICKNESS, OUTER_Y))
              for x0, y0, x1, y1 in free]
+    free.append(exit_rectangle())
     xs = sorted({round(v, 4) for r in free + grown for v in (r[0], r[2])})
     ys = sorted({round(v, 4) for r in free + grown for v in (r[1], r[3])})
 
@@ -136,5 +146,10 @@ def add_hallway(robot, assets, output):
         for kind in ('visual', 'collision'):
             _box(link, kind, (x0, y0, 0), (x1, y1, WALL_HEIGHT), WALL)
     lowest = min(r[1] for r in wall_rectangles())
-    for kind in ('visual', 'collision'):
-        _box(link, kind, (-3.5, lowest, -.01), (1.75, INNER_Y, 0), FLOOR)
+    # Floor south of the lab and down both sides of it, so the outside is drivable.
+    left, right = -3.5 - MARGIN, 1.75 + MARGIN
+    for x0, y0, x1, y1 in (
+            (left, lowest - MARGIN, right, INNER_Y),
+            (left, INNER_Y, west, 2.2), (east, INNER_Y, right, 2.2)):
+        for kind in ('visual', 'collision'):
+            _box(link, kind, (x0, y0, -.01), (x1, y1, 0), FLOOR)

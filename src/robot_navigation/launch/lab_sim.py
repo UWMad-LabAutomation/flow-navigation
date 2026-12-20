@@ -29,13 +29,15 @@ def roll_global_costmap(params):
         {'rolling_window': True, 'width': 20, 'height': 20})
 
 
-def _views(nav, output, slam):
+def _views(nav, output, flat, hallway):
     """Use lab-scale views without editing the user's Gazebo or maze RViz preferences."""
     config = yaml.safe_load((nav / 'config/flow_navigation.rviz').read_text())
     view = config['Visualization Manager']['Views']['Current']
-    if slam:
-        # The live map's frame is the starting pose, so keep "ahead at start" up.
+    if flat:
+        # A camera map's frame is the starting pose, so keep "ahead at start" up.
         view.update({'Scale': 70, 'Angle': -math.pi / 2, 'X': 0.0, 'Y': 0.0})
+    elif hallway:
+        view.update({'Scale': 60, 'Angle': 0.0, 'X': -1.0, 'Y': -3.5})
     else:
         view.update({'Scale': 135, 'Angle': 0.0, 'X': -0.88, 'Y': -0.025})
     (output / 'lab.rviz').write_text(yaml.safe_dump(config, sort_keys=False))
@@ -64,12 +66,20 @@ def _launch_lab(context):
     full = LaunchConfiguration('full_collisions').perform(context) == 'true'
     slam = LaunchConfiguration('slam').perform(context) == 'true'
     hallway = LaunchConfiguration('hallway').perform(context) == 'true'
+    saved = LaunchConfiguration('map').perform(context)
+    if saved:
+        saved = str(Path(saved).expanduser().resolve())
+        if slam or not Path(saved).is_file():
+            raise ValueError(f'map:= needs an existing map YAML and slam:=false, got {saved}')
+    # A camera-built map is flat and its frame is the mapping run's starting pose.
+    flat = slam or bool(saved)
     grid, origin = generate_lab(worlds, output, spawn, ceiling, full, hallway)
     params = yaml.safe_load((nav / 'config/nav2_flow_params.yaml').read_text())
     cm = params['global_costmap']['global_costmap']['ros__parameters']
     travel = Path(get_package_share_directory('robot_description')) / 'urdf/lab_twin/travel.xacro'
-    # Live mapping knows only the flat grid: no lab heights, rail or docks.
-    layered = (not slam and travel.is_file()
+    # Camera maps know only the flat grid: no lab heights, rail or docks.
+    layers = LaunchConfiguration('layers').perform(context) == 'true'
+    layered = (layers and not flat and travel.is_file()
                and LaunchConfiguration('robot_model').perform(context) != 'simple'
                and LaunchConfiguration('planner').perform(context) == 'omni')
     rail = None
@@ -77,10 +87,11 @@ def _launch_lab(context):
         rail = configure(params, travel, output, origin, spawn)
     else:
         check_spawn(grid, origin, spawn, json.loads(cm['footprint']), cm['footprint_padding'])
-    if slam:
+    if flat:
+        # The camera never saw the starting spot, so plan beyond the saved map too.
         roll_global_costmap(params)
         (output / 'mapping_params.yaml').write_text(yaml.safe_dump(params))
-    gui = _views(nav, output, slam)
+    gui = _views(nav, output, flat, hallway)
     args = {name: LaunchConfiguration(name) for name in (
         'planner', 'slam', 'camera_fps', 'use_imu', 'gui', 'use_rviz', 'robot_model')}
     args.update({
@@ -89,11 +100,15 @@ def _launch_lab(context):
         'set_initial_pose': 'true', 'initial_x': str(spawn[0]), 'initial_y': str(spawn[1]),
         'initial_yaw': str(spawn[2]),
     })
-    if slam:
+    if saved:
+        # Start where the mapping run started: the origin of the saved map.
+        args.update({'map': saved, 'allow_unknown': 'true',
+                     'initial_x': '0.0', 'initial_y': '0.0', 'initial_yaw': '0.0'})
+    if flat:
         args['params_file'] = str(output / 'mapping_params.yaml')
     if layered:
         args['params_file'] = str(output / 'height_params.yaml')
-    if layered or slam:
+    if layered or flat:
         # No blind backup: the camera cannot see behind the robot.
         trees = nav / 'behavior_trees'
         args['nav_to_pose_bt'] = wait_recovery(trees / 'navigate_holonomic.xml', output)
@@ -141,15 +156,21 @@ def generate_launch_description():
             'slam', default_value='false', choices=['true', 'false'],
             description='Start with an empty map and build a flat 2D grid from the camera.'),
         DeclareLaunchArgument(
-            'hallway', default_value='false', choices=['true', 'false'],
-            description='Replace the lab door with a 1 m wide hallway with four turns.'),
+            'map', default_value='',
+            description='Saved camera map to navigate on. Use the spawn it was mapped from.'),
+        DeclareLaunchArgument(
+            'hallway', default_value='true', choices=['true', 'false'],
+            description='Open the lab door into a 1.5 m wide hallway with four turns.'),
+        DeclareLaunchArgument(
+            'layers', default_value='true', choices=['true', 'false'],
+            description='Height-layer checks, rail control and docks (Omni, static map only).'),
         DeclareLaunchArgument('use_imu', default_value='true'),
         DeclareLaunchArgument('gui', default_value='true'),
         DeclareLaunchArgument('use_rviz', default_value='true'),
         DeclareLaunchArgument('robot_model', default_value='auto'),
-        DeclareLaunchArgument('spawn_x', default_value='-0.75', description='Map X in metres.'),
-        DeclareLaunchArgument('spawn_y', default_value='-0.85', description='Map Y in metres.'),
-        DeclareLaunchArgument('spawn_yaw', default_value=str(math.pi / 2),
+        DeclareLaunchArgument('spawn_x', default_value='-2.6', description='Map X in metres.'),
+        DeclareLaunchArgument('spawn_y', default_value='0.9', description='Map Y in metres.'),
+        DeclareLaunchArgument('spawn_yaw', default_value=str(-math.pi / 2),
                               description='Map yaw in radians.'),
         DeclareLaunchArgument('show_ceiling', default_value='false', choices=['true', 'false']),
         DeclareLaunchArgument('full_collisions', default_value='false', choices=['true', 'false']),

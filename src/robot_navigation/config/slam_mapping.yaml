@@ -19,6 +19,10 @@ slam_toolbox:
     minimum_travel_distance: 0.1
     minimum_travel_heading: 0.1
     minimum_time_interval: 0.2
+    # Single bad camera returns must not become walls in the saved map. A cell
+    # needs hits on at least this share of the beams that reach it (default 0.1).
+    occupancy_threshold: 0.3
+    min_pass_through: 3
     map_update_interval: 1.0
     transform_publish_period: 0.02
     transform_timeout: 0.2
