@@ -226,6 +226,17 @@ turns; another stuck in the doorway. Open: no turning room in 1 m, camera blind
 spots (cart at default spawn), planner rejects the start pose in narrow parts.
 Details in `src/robot_navigation/README.md`.
 
+Stages for task 4 (agreed to record for future work, 2026-12-19; none built):
+1. Switching: load Hybrid A* with forward-facing control (default) and Omni
+   together. Omni takes over around the mill, between docks and in corridors
+   under 0.8 m. Rail and height checks work only with Omni today and must keep
+   working.
+2. Test course: add a corridor narrower than 0.8 m and a walking person to the
+   sim. The 1.5 m hallway cannot trigger the corridor rule.
+3. People: treat something off the map that moves as a person; stop, then move
+   out of the way. Proposed, not confirmed by the user: back along the route just
+   driven. The camera only detects people in front.
+
 ### 5. Navigation/manipulation handoff starter script
 - Barebones only: call `/dock_and_prepare` and `/robot_mode/handoff`, wait for
   manipulation, then hand back with `arms_stowed`.
