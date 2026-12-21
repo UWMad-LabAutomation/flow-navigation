@@ -13,17 +13,13 @@ setup(
     ],
     install_requires=['setuptools'],
     zip_safe=True,
-    maintainer='zach gaier',
+    maintainer='Zach Gaier',
     maintainer_email='zachgaier5@gmail.com',
-    description='TODO: Package description',
+    description='Reserved for LinearBot hardware bringup.',
     license='Apache-2.0',
     extras_require={
         'test': [
             'pytest',
-        ],
-    },
-    entry_points={
-        'console_scripts': [
         ],
     },
 )

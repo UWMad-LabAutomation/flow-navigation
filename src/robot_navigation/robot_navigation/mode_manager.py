@@ -12,29 +12,12 @@ from geometry_msgs.msg import PoseWithCovarianceStamped
 from nav_msgs.msg import Odometry
 import rclpy
 from rclpy.node import Node
-from rclpy.qos import DurabilityPolicy, QoSProfile, ReliabilityPolicy
 from robot_navigation.rail_clearance import RailClearance
 from robot_navigation.rail_motion import stroke_from_height
+from robot_navigation.rail_navigation import dock_error, load_docks, map_pose, MODE_QOS
 from robot_rail_interfaces.msg import RailState, RobotMode
 from robot_rail_interfaces.srv import Handoff
 import tf2_ros
-import yaml
-
-
-MODE_QOS = QoSProfile(depth=1, durability=DurabilityPolicy.TRANSIENT_LOCAL,
-                      reliability=ReliabilityPolicy.RELIABLE)
-
-
-def load_docks(path):
-    """Read named dock poses: x, y, yaw, tolerances and the rail range they must clear."""
-    docks = yaml.safe_load(open(path))['docks']
-    for name, dock in docks.items():
-        for key in ('x', 'y', 'yaw'):
-            if not math.isfinite(float(dock[key])):
-                raise ValueError(f'Dock {name} has a non-finite {key}')
-        dock.setdefault('position_tolerance', .05)
-        dock.setdefault('yaw_tolerance', .05)
-    return docks
 
 
 def spread(variance):
@@ -47,13 +30,6 @@ def spread(variance):
     if not math.isfinite(variance) or variance < -1e-9:
         return math.inf
     return math.sqrt(max(variance, 0.))
-
-
-def dock_error(dock, pose):
-    """Return position error (m) and absolute wrapped yaw error (rad) to a dock."""
-    x, y, yaw = pose
-    return (math.hypot(x - dock['x'], y - dock['y']),
-            abs(math.remainder(yaw - dock['yaw'], 2 * math.pi)))
 
 
 class ModeManager(Node):
@@ -112,17 +88,6 @@ class ModeManager(Node):
         message.stamp = self.get_clock().now().to_msg()
         self.publisher.publish(message)
 
-    def _pose(self):
-        try:
-            t = self.tf.lookup_transform(self.get_parameter('map_frame').value,
-                                         self.get_parameter('base_frame').value,
-                                         rclpy.time.Time())
-        except tf2_ros.TransformException:
-            return None
-        q = t.transform.rotation
-        return (t.transform.translation.x, t.transform.translation.y,
-                math.atan2(2 * (q.w * q.z + q.x * q.y), 1 - 2 * (q.y * q.y + q.z * q.z)))
-
     def manipulation_blocker(self):
         """Return why manipulation cannot be granted now, or an empty string and the dock."""
         get = lambda n: float(self.get_parameter(n).value)  # noqa: E731
@@ -139,7 +104,7 @@ class ModeManager(Node):
         if self.amcl is None or max(spread(self.amcl[0]), spread(self.amcl[7])) > get(
                 'max_position_std') or spread(self.amcl[35]) > get('max_yaw_std'):
             return 'localization is missing or too uncertain', ''
-        pose = self._pose()
+        pose, _ = map_pose(self)
         if pose is None:
             return 'no map pose', ''
         for name, dock in self.docks.items():

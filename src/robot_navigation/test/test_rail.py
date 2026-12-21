@@ -5,11 +5,15 @@
 
 import math
 from pathlib import Path
+from unittest.mock import Mock
 
+from geometry_msgs.msg import TransformStamped
 import pytest
-from robot_navigation.mode_manager import dock_error, load_docks
+from rclpy.qos import DurabilityPolicy, ReliabilityPolicy
 from robot_navigation.rail_clearance import RailClearance
 from robot_navigation.rail_motion import RailProfile
+from robot_navigation.rail_navigation import dock_error, load_docks, map_pose, MODE_QOS
+from tf2_ros import TransformException
 
 
 NAV = Path(__file__).resolve().parents[1]
@@ -127,3 +131,27 @@ def test_dock1_transit_and_drop_heights():
     assert docks['dock1']['rail_height_m'] == pytest.approx(.88)
     assert 'transit_height_m' not in docks['dock1']
     assert 'rail_height_m' not in docks['mill_center']
+
+
+def test_map_pose():
+    """Honor configured frames and report missing TF without substituting a pose."""
+    node = Mock()
+    node.get_parameter.side_effect = lambda name: Mock(value='custom_' + name)
+    transform = TransformStamped().transform
+    transform.translation.x, transform.translation.y = 1.0, -2.0
+    transform.rotation.z = transform.rotation.w = math.sqrt(.5)
+    lookup = node.tf.lookup_transform
+    lookup.return_value.transform = transform
+    pose, reason = map_pose(node)
+    assert not reason and pose == pytest.approx((1., -2., math.pi / 2))
+    target, source, stamp = lookup.call_args.args
+    assert (target, source, stamp.nanoseconds) == ('custom_map_frame', 'custom_base_frame', 0)
+    lookup.side_effect = TransformException('unavailable')
+    assert map_pose(node) == (None, 'no map pose: unavailable')
+
+
+def test_mode_qos():
+    """Deliver the most recent mode reliably to late subscribers using transient local QoS."""
+    assert MODE_QOS.depth == 1
+    assert MODE_QOS.durability == DurabilityPolicy.TRANSIENT_LOCAL
+    assert MODE_QOS.reliability == ReliabilityPolicy.RELIABLE

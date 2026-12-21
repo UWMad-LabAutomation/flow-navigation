@@ -1,27 +1,65 @@
-# ROS 2 and colcon build products
+# ROS 2, colcon and native builds
 build/
 install/
 log/
+cmake-build-*/
+CMakeFiles/
+CMakeCache.txt
+compile_commands.json
+*.o
+*.a
+*.so
+*.so.*
+*.dll
+*.dylib
+*.exe
+*.out
+*.gcda
+*.gcno
 
-# Python caches and local test artifacts
+# Python environments, packaging and tests
 __pycache__/
 *.py[cod]
+*.egg-info/
+.venv/
+venv/
+env/
 .pytest_cache/
+.mypy_cache/
+.ruff_cache/
 .coverage
+.coverage.*
 coverage.xml
+htmlcov/
 
-# Generated maze runtime artifacts
-*.sdf.bak
-
-# Local editor and environment files
-.vscode/
-.idea/
+# Local recordings, logs and scratch files. Keep report evidence.
+rosbag2_*/
+*.bag
+*.bag.active
+*.db3
+*.db3-*
+*.mcap
+*.log
+!/Progress_Reports/**/*.log
+*.tmp
 *.swp
+*.swo
+*~
+*.sdf.bak
+.DS_Store
 
+# Local editor state. Allow shared VS Code project files.
+.vscode/*
+!.vscode/extensions.json
+!.vscode/launch.json
+!.vscode/tasks.json
+!.vscode/*.code-snippets
+.idea/
+
+# Local pip freeze. ROS dependencies are declared in package.xml.
+/requirements.txt
 
 # Private lab-twin inputs and derived navigation model
 /src/robot_description/urdf/lab_twin/
 /Progress_Reports/lab_twin_2026-12-18/*.png
-
-# Local, pinned rolling-mill room and machine assets
 /src/robot_simulation/worlds/lab_twin/

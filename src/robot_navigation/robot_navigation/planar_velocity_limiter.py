@@ -37,12 +37,10 @@ class PlanarVelocityLimiter(Node):
         self.gated = self.declare_parameter('gate_on_mode', False, fixed).value
         self.mode = 'NAVIGATION'
         if self.gated:
-            from rclpy.qos import DurabilityPolicy, QoSProfile, ReliabilityPolicy
+            from robot_navigation.rail_navigation import MODE_QOS
             from robot_rail_interfaces.msg import RobotMode
             self.create_subscription(
-                RobotMode, '/robot_mode', lambda m: setattr(self, 'mode', m.mode),
-                QoSProfile(depth=1, durability=DurabilityPolicy.TRANSIENT_LOCAL,
-                           reliability=ReliabilityPolicy.RELIABLE))
+                RobotMode, '/robot_mode', lambda m: setattr(self, 'mode', m.mode), MODE_QOS)
         self.last_command = None
         self.publisher = self.create_publisher(Twist, 'cmd_vel_limited', 1)
         self.subscription = self.create_subscription(

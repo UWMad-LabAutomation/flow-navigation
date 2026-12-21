@@ -14,9 +14,9 @@ from rclpy.action import ActionClient, ActionServer, CancelResponse, GoalRespons
 from rclpy.callback_groups import ReentrantCallbackGroup
 from rclpy.executors import MultiThreadedExecutor
 from rclpy.node import Node
-from robot_navigation.mode_manager import dock_error, load_docks
 from robot_navigation.rail_clearance import RailClearance
 from robot_navigation.rail_motion import stroke_from_height
+from robot_navigation.rail_navigation import dock_error, load_docks, map_pose
 from robot_rail_interfaces.action import DockAndPrepare, MoveRail
 from robot_rail_interfaces.msg import RailState, RobotMode
 from robot_rail_interfaces.srv import Handoff
@@ -89,17 +89,6 @@ class DockManager(Node):
                 result.result().result.message if result.done() else 'timed out')
         return ''
 
-    def _pose(self):
-        try:
-            t = self.tf.lookup_transform(self.get_parameter('map_frame').value,
-                                         self.get_parameter('base_frame').value,
-                                         rclpy.time.Time())
-        except tf2_ros.TransformException:
-            return None
-        q = t.transform.rotation
-        return (t.transform.translation.x, t.transform.translation.y,
-                math.atan2(2 * (q.w * q.z + q.x * q.y), 1 - 2 * (q.y * q.y + q.z * q.z)))
-
     def _wait(self, future, handle, timeout):
         start = time.monotonic()
         while rclpy.ok() and not future.done():
@@ -168,7 +157,7 @@ class DockManager(Node):
             if why:
                 return self._fail(handle, why)
             time.sleep(float(self.get_parameter('settle_time').value))
-            pose = self._pose()
+            pose, _ = map_pose(self)
             if pose is not None:
                 error, yaw = dock_error(dock, pose)
                 if error <= dock['position_tolerance'] and yaw <= dock['yaw_tolerance']:

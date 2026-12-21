@@ -11,6 +11,7 @@ from launch.actions import DeclareLaunchArgument, IncludeLaunchDescription, LogI
 from launch.launch_description_sources import PythonLaunchDescriptionSource
 from launch.substitutions import LaunchConfiguration
 
+from robot_navigation.launch_arguments import navigation_arguments
 from robot_simulation.maze_generator import generate_artifacts
 from robot_simulation.sensor_configuration import (
     sensor_launch_arguments, sensor_launch_configurations,
@@ -75,11 +76,7 @@ def _generate_and_launch(context):
 
 def generate_launch_description():
     """Return a launch description for a generated maze navigation test."""
-    return LaunchDescription(sensor_launch_arguments() + [
-        DeclareLaunchArgument(
-            'planner', default_value='hybrid', choices=['hybrid', 'omni'],
-            description='Forward Hybrid A* or 5 cm Omni lattice with lateral path tracking.',
-        ),
+    return LaunchDescription(sensor_launch_arguments() + navigation_arguments() + [
         DeclareLaunchArgument(
             'seed', default_value='',
             description='Optional integer seed. Empty generates a new maze.',
@@ -109,18 +106,6 @@ def generate_launch_description():
         DeclareLaunchArgument(
             'wall_height', default_value='0.5',
             description='Gazebo wall height in meters.',
-        ),
-        DeclareLaunchArgument(
-            'use_rviz', default_value='true',
-            description='Start RViz with the Nav2 display layout.',
-        ),
-        DeclareLaunchArgument(
-            'use_sim_time', default_value='true',
-            description='Use Gazebo time.',
-        ),
-        DeclareLaunchArgument(
-            'autostart', default_value='true',
-            description='Bring Nav2 lifecycle nodes to active automatically.',
         ),
         OpaqueFunction(function=_generate_and_launch),
     ])

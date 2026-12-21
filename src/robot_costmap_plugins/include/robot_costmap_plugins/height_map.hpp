@@ -67,8 +67,6 @@ public:
 
   // Joint travel limits and the live joint position. Until a position is
   // known, moving components are checked over their whole range.
-  double liftMin() const {return lift_min_;}
-  double liftMax() const {return lift_max_;}
   void setLift(double q)
   {
     lift_.store(std::isfinite(q) ? std::clamp(q, lift_min_, lift_max_) : std::nan(""));

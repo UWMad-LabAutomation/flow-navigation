@@ -12,13 +12,24 @@ from launch.substitutions import LaunchConfiguration
 from launch_ros.actions import Node
 from launch_ros.parameter_descriptions import ParameterValue
 
+from robot_navigation.launch_arguments import navigation_arguments
 from robot_simulation.graphics_configuration import graphics_environment
 from robot_simulation.sensor_configuration import (
     sensor_launch_arguments, sensor_launch_configurations,
 )
 
 
-def _navigation_servers(context, common_parameters, tf_remappings):
+TF_REMAPS = [('/tf', 'tf'), ('/tf_static', 'tf_static')]
+
+
+def _nav2_node(package, name, parameters, *, remap_cmd_vel=False):
+    """Keep Nav2 frames relative and route velocity commands through the smoother."""
+    remappings = TF_REMAPS + ([('cmd_vel', 'cmd_vel_nav')] if remap_cmd_vel else [])
+    return Node(package=package, executable=name, name=name, parameters=parameters,
+                remappings=remappings, output='screen')
+
+
+def _navigation_servers(context, common_parameters):
     """Switch planning and path tracking together, leaving the transit defaults intact."""
     overrides = []
     lattice = []
@@ -36,28 +47,14 @@ def _navigation_servers(context, common_parameters, tf_remappings):
         # A live or camera-built map has unseen cells that routes must be able to cross.
         lattice.append({'GridBased.allow_unknown': True})
 
-    controller_server = Node(
-        package='nav2_controller',
-        executable='controller_server',
-        name='controller_server',
-        parameters=common_parameters + overrides,
-        remappings=tf_remappings + [('cmd_vel', 'cmd_vel_nav')],
-        output='screen',
-    )
-
-    planner_server = Node(
-        package='nav2_planner',
-        executable='planner_server',
-        name='planner_server',
-        parameters=common_parameters + overrides + lattice,
-        remappings=tf_remappings,
-        output='screen',
-    )
-
-    return [controller_server, planner_server]
+    return [
+        _nav2_node('nav2_controller', 'controller_server', common_parameters + overrides,
+                   remap_cmd_vel=True),
+        _nav2_node('nav2_planner', 'planner_server', common_parameters + overrides + lattice),
+    ]
 
 
-def _localization(context, common_parameters, tf_remappings, map_nodes):
+def _localization(context, sim_time_parameter, map_nodes):
     """Use a saved map with AMCL, or build the map while driving. Never both."""
     slam = LaunchConfiguration('slam').perform(context) == 'true'
     names = ['map_server', 'amcl']
@@ -68,16 +65,16 @@ def _localization(context, common_parameters, tf_remappings, map_nodes):
             parameters=[
                 os.path.join(get_package_share_directory('robot_navigation'),
                              'config', 'slam_mapping.yaml'),
-                common_parameters[1], {'use_lifecycle_manager': True},
+                sim_time_parameter, {'use_lifecycle_manager': True},
             ],
-            remappings=tf_remappings, output='screen',
+            remappings=TF_REMAPS, output='screen',
         )]
     autostart = LaunchConfiguration('autostart').perform(context) == 'true'
     return map_nodes + [Node(
         package='nav2_lifecycle_manager', executable='lifecycle_manager',
         name='lifecycle_manager_localization',
         parameters=[{'autostart': autostart, 'node_names': names},
-                    common_parameters[1]],
+                    sim_time_parameter],
         output='screen',
     )]
 
@@ -100,7 +97,6 @@ def generate_launch_description():
     }
     common_parameters = [params_file, sim_time_parameter]
 
-    tf_remappings = [('/tf', 'tf'), ('/tf_static', 'tf_static')]
     lifecycle_navigation = [
         'controller_server',
         'planner_server',
@@ -122,20 +118,9 @@ def generate_launch_description():
         }.items(),
     )
 
-    map_server = Node(
-        package='nav2_map_server',
-        executable='map_server',
-        name='map_server',
-        parameters=[
-            params_file,
-            {
-                'yaml_filename': map_file,
-                'use_sim_time': ParameterValue(use_sim_time, value_type=bool),
-            },
-        ],
-        remappings=tf_remappings,
-        output='screen',
-    )
+    map_server = _nav2_node('nav2_map_server', 'map_server', [
+        params_file, {'yaml_filename': map_file, **sim_time_parameter},
+    ])
 
     localization_scan = Node(
         package='robot_navigation',
@@ -145,81 +130,20 @@ def generate_launch_description():
         output='screen',
     )
 
-    amcl = Node(
-        package='nav2_amcl',
-        executable='amcl',
-        name='amcl',
-        parameters=common_parameters + [{
-            'set_initial_pose': ParameterValue(LaunchConfiguration('set_initial_pose'),
-                                               value_type=bool),
-            'initial_pose.x': ParameterValue(LaunchConfiguration('initial_x'), value_type=float),
-            'initial_pose.y': ParameterValue(LaunchConfiguration('initial_y'), value_type=float),
-            'initial_pose.yaw': ParameterValue(LaunchConfiguration('initial_yaw'),
-                                               value_type=float),
-            'scan_topic': 'scan_localization',
-        }],
-        remappings=tf_remappings,
-        output='screen',
-    )
-
-    smoother_server = Node(
-        package='nav2_smoother',
-        executable='smoother_server',
-        name='smoother_server',
-        parameters=common_parameters,
-        remappings=tf_remappings,
-        output='screen',
-    )
-
-    behavior_server = Node(
-        package='nav2_behaviors',
-        executable='behavior_server',
-        name='behavior_server',
-        parameters=common_parameters,
-        remappings=tf_remappings + [('cmd_vel', 'cmd_vel_nav')],
-        output='screen',
-    )
-
-    bt_navigator = Node(
-        package='nav2_bt_navigator',
-        executable='bt_navigator',
-        name='bt_navigator',
-        parameters=common_parameters + [{
-            # Keep a valid route instead of choosing a new one every second.
-            # This tree still checks for blockage and retains Nav2 recoveries.
-            'default_nav_to_pose_bt_xml': nav_to_pose_bt,
-            'default_nav_through_poses_bt_xml': LaunchConfiguration('nav_through_poses_bt'),
-        }],
-        remappings=tf_remappings,
-        output='screen',
-    )
-
-    waypoint_follower = Node(
-        package='nav2_waypoint_follower',
-        executable='waypoint_follower',
-        name='waypoint_follower',
-        parameters=common_parameters,
-        remappings=tf_remappings,
-        output='screen',
-    )
-
-    velocity_smoother = Node(
-        package='nav2_velocity_smoother',
-        executable='velocity_smoother',
-        name='velocity_smoother',
-        parameters=common_parameters,
-        remappings=tf_remappings + [('cmd_vel', 'cmd_vel_nav')],
-        output='screen',
-    )
-
-    collision_monitor = Node(
-        package='nav2_collision_monitor',
-        executable='collision_monitor',
-        name='collision_monitor',
-        parameters=common_parameters,
-        remappings=tf_remappings,
-        output='screen',
-    )
+    amcl = _nav2_node('nav2_amcl', 'amcl', common_parameters + [{
+        'set_initial_pose': ParameterValue(LaunchConfiguration('set_initial_pose'),
+                                           value_type=bool),
+        'initial_pose.x': ParameterValue(LaunchConfiguration('initial_x'), value_type=float),
+        'initial_pose.y': ParameterValue(LaunchConfiguration('initial_y'), value_type=float),
+        'initial_pose.yaw': ParameterValue(LaunchConfiguration('initial_yaw'),
+                                           value_type=float),
+        'scan_topic': 'scan_localization',
+    }])
+    bt_navigator = _nav2_node('nav2_bt_navigator', 'bt_navigator', common_parameters + [{
+        # Keep valid routes and replan on blockage.
+        'default_nav_to_pose_bt_xml': nav_to_pose_bt,
+        'default_nav_through_poses_bt_xml': LaunchConfiguration('nav_through_poses_bt'),
+    }])
 
     planar_velocity_limiter = Node(
         package='robot_navigation',
@@ -237,7 +161,7 @@ def generate_launch_description():
             {
                 'autostart': ParameterValue(autostart, value_type=bool),
                 'node_names': lifecycle_navigation,
-                'use_sim_time': ParameterValue(use_sim_time, value_type=bool),
+                **sim_time_parameter,
             },
         ],
         output='screen',
@@ -249,17 +173,11 @@ def generate_launch_description():
         executable='rviz2',
         arguments=['-d', rviz_config],
         additional_env=graphics_environment(),
-        parameters=[{
-            'use_sim_time': ParameterValue(use_sim_time, value_type=bool),
-        }],
+        parameters=[sim_time_parameter],
         output='screen',
     )
 
-    return LaunchDescription(sensor_launch_arguments() + [
-        DeclareLaunchArgument(
-            'planner', default_value='hybrid', choices=['hybrid', 'omni'],
-            description='Forward Hybrid A* or 5 cm Omni lattice with lateral path tracking.',
-        ),
+    return LaunchDescription(sensor_launch_arguments() + navigation_arguments() + [
         DeclareLaunchArgument(
             'slam', default_value='false', choices=['true', 'false'],
             description='Map while driving with slam_toolbox instead of map_server and AMCL.',
@@ -296,18 +214,6 @@ def generate_launch_description():
             description='Keep valid paths and replan on blockage; recover without spinning.',
         ),
         DeclareLaunchArgument(
-            'use_sim_time', default_value='true',
-            description='Use Gazebo time.',
-        ),
-        DeclareLaunchArgument(
-            'autostart', default_value='true',
-            description='Bring Nav2 lifecycle nodes to active automatically.',
-        ),
-        DeclareLaunchArgument(
-            'use_rviz', default_value='true',
-            description='Start RViz with the Nav2 display layout.',
-        ),
-        DeclareLaunchArgument(
             'rviz_config',
             default_value=os.path.join(
                 navigation_share, 'config', 'flow_navigation.rviz'),
@@ -320,15 +226,16 @@ def generate_launch_description():
         DeclareLaunchArgument('gz_gui_config', default_value=''),
         simulation,
         OpaqueFunction(function=_localization, args=[
-            common_parameters, tf_remappings, [map_server, localization_scan, amcl]]),
-        OpaqueFunction(function=_navigation_servers, args=[common_parameters, tf_remappings]),
-        smoother_server,
-        behavior_server,
+            sim_time_parameter, [map_server, localization_scan, amcl]]),
+        OpaqueFunction(function=_navigation_servers, args=[common_parameters]),
+        _nav2_node('nav2_smoother', 'smoother_server', common_parameters),
+        _nav2_node('nav2_behaviors', 'behavior_server', common_parameters, remap_cmd_vel=True),
         bt_navigator,
-        waypoint_follower,
-        velocity_smoother,
+        _nav2_node('nav2_waypoint_follower', 'waypoint_follower', common_parameters),
+        _nav2_node('nav2_velocity_smoother', 'velocity_smoother', common_parameters,
+                   remap_cmd_vel=True),
         planar_velocity_limiter,
-        collision_monitor,
+        _nav2_node('nav2_collision_monitor', 'collision_monitor', common_parameters),
         navigation_manager,
         rviz,
     ])

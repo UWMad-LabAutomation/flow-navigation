@@ -5,27 +5,19 @@ Gazebo Harmonic with RViz. The simulation combines **Hybrid A*** or **Omni latti
 global planning, **MPPI Omni** local control, a CPU approximation of an Orbbec
 Gemini 335L depth camera, and wheel/IMU state estimation.
 
-**Current status** — With the local lab-twin import, Gazebo and RViz show the
-LinearBot with two folded YAM arms, grippers and lift in a fixed travel pose.
-A [short simulated navigation goal](Progress_Reports/lab_twin_2026-12-18/README.md)
-passed with the deck-mounted Gemini. Articulation, measured powered-caster
-physics, hardware bringup and SLAM remain future work. Long-maze reliability
-and full real-time simulation are still open.
+## Simulation and hardware status
 
-**Rail and handoff (2026-12-19, simulation only)** — Navigation now owns the base,
-rail and arm posture by default and hands them to manipulation only from a docked
-stop. The vertical rail moves in simulation at up to 0.10 m/s with swept-height
-clearance checks, and the planner keeps its heading through the tight mill-bench
-gap. See [the rail section](src/robot_navigation/README.md#vertical-rail-travel-and-handoff)
-and the [evidence](Progress_Reports/rail_travel_2026-12-19/README.md). These checks
-were headless; the hardware rail and the unified robot API are not connected.
+The detailed lab simulation supports a moving rail with folded YAM arms,
+[height-aware docking and handoff](src/robot_navigation/README.md#vertical-rail-travel-and-handoff).
+The [rail tests](Progress_Reports/rail_travel_2026-12-19/README.md) ran headless.
+The alternative `slam:=true` mode tests flat-grid navigation with slam_toolbox.
+It disables height-based travel, rail control and docking.
 
-## Using it on the LinearBot
-
-**Not possible yet.** There is no base bridge to the Pi, no hardware launch, no
-camera driver launch and no velocity-based rail control. See the
-[readiness report](Progress_Reports/linearbot_readiness_2026-12-19/README.md) for
-the full list and the hardware facts from the i2rt documentation.
+Jetson Thor compute and Raspberry Pi control are deployment targets.
+The [readiness report](Progress_Reports/linearbot_readiness_2026-12-19/README.md)
+lists missing components including the base bridge, velocity-based rail
+adapter, camera driver launch and hardware bringup. No physical robot has
+been validated here.
 
 ## Run the simulation
 
@@ -49,15 +41,15 @@ rosdep update
 rosdep install --from-paths src --ignore-src -r -y --rosdistro jazzy
 # Optional with lab access before building
 # python3 src/robot_description/scripts/import_lab_twin.py
+# python3 src/robot_simulation/scripts/import_lab_scene.py
 colcon build --symlink-install
 source install/setup.bash
 ```
 
 If you already have this checkout, start at `cd ~/robot_ws`. Initialize rosdep
 once with `sudo rosdep init` if it has not been configured on the machine.
-`requirements.txt` is a snapshot of the development Python environment;
-installing it with pip does not install ROS, Gazebo or their system dependencies.
-The default CPU camera plugin is built by colcon. The workspace's `colcon.meta`
+Use package manifests and rosdep for dependencies. A local pip freeze
+cannot reproduce the ROS or Gazebo installation. The workspace's `colcon.meta`
 builds the cloud-to-scan converter in Release mode.
 
 ### Rolling mill lab
@@ -138,10 +130,8 @@ ros2 launch robot_navigation navigation_launch.py \
   use_imu:=true gui:=true use_rviz:=true
 ```
 
-Both navigation launch files include Gazebo. `use_sim_time:=false` alone does
-not turn them into physical-robot bringup. There is no complete hardware launch
-or `robot_base_bridge` source package in this checkout; `robot_bringup` is a
-scaffold.
+All three navigation launches include Gazebo. Setting `use_sim_time:=false`
+does not enable hardware operation.
 
 ## How navigation is connected
 
@@ -164,8 +154,8 @@ The Gemini 335L gyro has no absolute map position or yaw reference, so it does n
 replace AMCL. Only gyro measurements are fused from the IMU; orientation and
 linear acceleration are excluded. Each TF relationship has one owner.
 
-Upcoming SLAM integration will need to supply `/map` and `map -> odom`, with
-AMCL disabled in that mode. The EKF will retain `odom -> base_footprint`.
+In simulation, `slam:=true` replaces map_server and AMCL with slam_toolbox
+for `/map` and `map → odom`. The EKF retains `odom → base_footprint`.
 Receiving an occupancy map alone does not establish map localization.
 
 ### Planner and controller
@@ -198,7 +188,8 @@ Use `robot_model:=lab_twin` to require the detailed import or
 selects the import when installed. Both options use the same deck camera.
 The detailed base mesh spans about 0.545 × 0.515 m, slightly different from
 the supplied 0.54 m square plan. The simulation retains provisional wheel
-contacts, aggregate 80 kg mass and drive dynamics. The arms and lift stay fixed.
+contacts, aggregate 80 kg mass and drive dynamics. The arms stay folded
+while the detailed lift can move in the height-aware lab.
 Outside the height-aware lab profile, Nav2 encloses the complete travel pose with X from -0.28 to +0.34 m and
 Y from -0.38 to +0.38 m, plus 0.02 m padding per edge. The locally shortened
 arm-base plates span 0.76 m with the original arm positions. The padded
@@ -237,11 +228,10 @@ points 0.10-1.75 m above the ground for the folded travel pose. Missing
 returns remain unknown. One forward camera leaves side/rear blind spots during
 holonomic motion.
 
-`camera_z`, camera pose/FOV/range and ray density are adjustable. The simulation
-holds the rail and camera with fixed joints; elevator motion and
-actuated camera tilt are not modeled. Pose overrides do not resize the fixed
-Nav2 footprint; update that footprint if a new camera pose extends beyond
-the default envelope.
+`camera_z`, camera pose/FOV/range and ray density are adjustable. The camera
+stays fixed to the base during lift motion. Its pitch is set at launch.
+Pose overrides leave the Nav2 footprint unchanged. Update the footprint
+if the camera extends beyond the default envelope.
 
 ## Completed demonstrations
 
@@ -283,41 +273,32 @@ own launch after recording results.
 
 ## Next steps
 
-The supplied base/rail dimensions are incorporated. Remaining geometry and
-dynamics work needs further physical measurements and observations; unknown
-values remain provisional.
-
-1. **Complete measured robot geometry**
-   Measure chassis height, wheel/caster geometry, upright and camera mounts,
-   collision clearances and mass/COM. Refine both the URDF and Gazebo SDF using
-   justified dimensions and inertias, then inspect them in RViz.
-2. **Validate the updated model and physics in Gazebo**
-   Compare forward/lateral movement, turning and obstacle clearance with
-   observed hardware behavior. Adjust Nav2 footprint and motion limits as
-   needed. Deliver a short visible Gazebo demonstration.
-3. **Integrate SLAM soon.** Connect the selected mapping/localization pipeline,
-   establish `/map` and TF ownership, provide a SLAM launch mode, and validate
-   map alignment and navigation/replanning. This can progress alongside
-   hardware measurements; no SLAM implementation is marked complete here.
-4. **Complete physical bringup and calibration.** Connect real Gemini 335L
-   PointCloud2/IMU data, measured sensor/elevator transforms, wheel odometry
-   and an `i2rt` `FlowBaseClient` bridge to the Pi. Validate the real robot before treating simulation
-   tuning as hardware calibration. The target sensing contract remains
-   Gemini 335L -> Orbbec ROS driver -> PointCloud2 -> camera_to_scan -> `/scan` -> Nav2.
-5. **Articulate the lift and YAM arms.** Extend the fixed travel geometry with
-   measured geometry, joints,
-   collisions and configuration-dependent sensor transforms. Account for the
-   arm/rail envelope and mass distribution. Navigation owns the base, rail and
-   arm posture by default; manipulation/VLA gets the rail and arms through the
-   handoff.
-
-The deployment target is Jetson Thor. Keep navigation CPU-oriented so GPU
-resources remain available for vision/manipulation and the chosen SLAM system.
+1. **Hardware bringup.** Separate navigation from Gazebo. Configure measured
+   camera and base geometry, limits, frame names and connection settings in
+   one place and reject missing values. Integrate the Gemini 335L point cloud
+   and IMU, Pi wheel odometry and velocity-based rail control. Preserve one
+   command owner and explicitly zero stale commands even if a client resends
+   them. Verify arm64 builds. Calibrate sensors, powered-caster dynamics and
+   stop behavior before physical use. Keep navigation CPU-oriented.
+2. **Deployment SLAM.** Integrate the planned Isaac ROS cuVSLAM and depth-grid
+   pipeline with one publisher per TF. Verify Jazzy compatibility, covariance
+   for handoff, map alignment and dock coordinates per map. A 2D grid cannot
+   supply rail clearance. Require measured heights for rail travel.
+3. **Planner switching.** Keep Hybrid A* for transit and Omni around the mill,
+   between docks and for sideways travel in passages under 0.80 m where the
+   padded footprint fits. Preserve height checks across switches. Test narrow
+   doors and moving obstacles in simulation. For a person, stop before
+   clearing the hallway toward one end. Retreat direction and blind-spot
+   coverage remain unresolved. Do not assume a blind reverse is safe.
+4. **Manipulation.** Connect the dock and handoff actions to the unified API
+   when available. Add measured arm articulation, collision geometry and
+   state feedback. Verify changing clearances, inertia and stability.
 
 ## Repository guide
 
 | Location | Contents |
 | --- | --- |
+| [robot_bringup](src/robot_bringup) | Reserved for hardware bringup, currently empty |
 | [robot_description](src/robot_description/README.md) | Simplified FLOW Xacro, camera and robot frames |
 | [robot_simulation](src/robot_simulation/README.md) | Gazebo world, mazes, sensor configuration, bridges, WSL graphics selection and checks |
 | [robot_cpu_camera](src/robot_cpu_camera/README.md) | C++ physics-ray camera plugin |

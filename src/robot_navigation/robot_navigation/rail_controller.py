@@ -7,7 +7,6 @@
 import math
 import threading
 
-from geometry_msgs.msg import PoseStamped  # noqa: F401  (tf2 registers this type)
 from nav_msgs.msg import OccupancyGrid, Odometry
 import numpy as np
 import rclpy
@@ -18,18 +17,14 @@ from rclpy.executors import MultiThreadedExecutor
 from rclpy.node import Node
 from rclpy.parameter import Parameter
 from rclpy.parameter_client import AsyncParameterClient
-from rclpy.qos import DurabilityPolicy, QoSProfile, ReliabilityPolicy
 from robot_navigation.rail_clearance import RailClearance
 from robot_navigation.rail_motion import height_from_stroke, RailProfile, stroke_from_height
+from robot_navigation.rail_navigation import map_pose, MODE_QOS
 from robot_rail_interfaces.action import MoveRail
 from robot_rail_interfaces.msg import RailState, RobotMode
 from sensor_msgs.msg import JointState
 from std_msgs.msg import Float64
 import tf2_ros
-
-
-MODE_QOS = QoSProfile(depth=1, durability=DurabilityPolicy.TRANSIENT_LOCAL,
-                      reliability=ReliabilityPolicy.RELIABLE)
 
 
 class RailController(Node):
@@ -133,22 +128,11 @@ class RailController(Node):
         self.clearance.set_live(grid >= 100)
 
     # --- helpers ------------------------------------------------------------
-    def _pose(self):
-        try:
-            t = self.tf.lookup_transform(
-                self.get_parameter('map_frame').value, self.get_parameter('base_frame').value,
-                rclpy.time.Time())
-        except tf2_ros.TransformException as error:
-            return None, f'no map pose: {error}'
-        q = t.transform.rotation
-        yaw = math.atan2(2 * (q.w * q.z + q.x * q.y), 1 - 2 * (q.y * q.y + q.z * q.z))
-        return (t.transform.translation.x, t.transform.translation.y, yaw), ''
-
     def _fresh(self):
         return self.measured is not None and self._now() - self.measured_time < self.timeout
 
     def _travel_blocked(self, p0, p1):
-        pose, why = self._pose()
+        pose, why = map_pose(self)
         if pose is None:
             return why
         return self.clearance.rail_sweep_blocked(*pose, p0, p1, self.zero)
