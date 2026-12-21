@@ -176,6 +176,11 @@ def generate_lab(worlds, output, spawn, show_ceiling=False, full_collisions=Fals
     tree = ET.parse(worlds / 'flow_base.sdf')
     world = tree.find('world')
     world.set('name', 'rolling_mill_lab')
+    # 200 Hz still divides the 100 Hz IMU, 50 Hz EKF and 20 Hz drive periods.
+    # Avoid publishing clock and joint state at 1 kHz for the entire lab.
+    physics = world.find('physics')
+    physics.set('name', '5ms')
+    physics.find('max_step_size').text = '0.005'
     # The imported floor slab replaces the template plane. Preserve wheel friction.
     ground = world.find("model[@name='ground_plane']")
     surface = ground.find('link/collision/surface')

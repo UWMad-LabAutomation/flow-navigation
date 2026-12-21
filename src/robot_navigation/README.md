@@ -71,11 +71,22 @@ ros2 launch robot_navigation lab_sim.py
 | `map:=$HOME/robot_ws/maps/lab.yaml` | Load an existing camera map and initialize AMCL at the mapping spawn |
 | `planner:=hybrid` | Forward Hybrid A* paths with flat footprint |
 | `hallway:=false` | Closed lab |
+| `camera_batch:=false` | Compare against native Gazebo physics rays; same sampling grid, much slower in the detailed room |
 | [`software_gl:=auto`](#wsl-rendering) | Select graphics automatically. Use `1` for software GL or `0` to clear a shell software flag. |
 
 Only static lab Omni with the imported model and height layers enables rail
 control and docks. Never combine `slam:=true` and `map:=`. Defaults include
-`camera_fps:=10 use_imu:=true gui:=true use_rviz:=true`.
+`camera_batch:=true camera_fps:=10 use_imu:=true gui:=true use_rviz:=true`.
+
+The [lab controller overlay](config/nav2_lab_omni.yaml) applies only with
+height-aware static Omni. It permits 0.45 m/s forward and 0.30 m/s sideways,
+and looks five path samples beyond the furthest rollout instead of twelve
+to follow lateral steps at corners. MPPI penalizes time within 5 cm of the
+padded full-body envelope. This is a preference, not guaranteed clearance.
+The hard 2 cm padding, collision checks, acceleration limits, reverse limit
+and final combined speed cap still apply. Flat Omni (including SLAM and saved
+maps) keeps its 0.20 m/s axis limits. See [timing and route
+checks](../../Progress_Reports/lab_motion_2026-12-21/README.md).
 
 Generated lab map and world coordinates coincide. Spawn is (−2.6, 0.9) m,
 yaw −π/2 toward the door. The launch checks start clearance and initializes

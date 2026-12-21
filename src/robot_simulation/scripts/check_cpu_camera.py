@@ -4,6 +4,7 @@
 
 """Exercise CPU-camera geometry, occlusion, clipping, and moving collision objects."""
 
+import argparse
 from collections import deque
 import math
 import os
@@ -43,13 +44,14 @@ def point(cloud, row, col):
             for a in ('x', 'y', 'z')]
 
 
-def check_floor(output, simulation, description):
+def check_floor(output, simulation, description, batch_rays):
     """Reject false raised-floor hits with the default dynamic robot."""
     robot = xacro.process_file(str(description / 'urdf/flow_base.urdf.xacro')).toxml()
     mount = ET.fromstring(robot).find("joint[@name='base_link_to_camera_link']/origin")
     pitch = float(mount.get('rpy').split()[1])
     camera_height = float(mount.get('xyz').split()[2])
-    world = configure_sensor_world(simulation / 'worlds/flow_base.sdf', robot)
+    world = configure_sensor_world(
+        simulation / 'worlds/flow_base.sdf', robot, batch_rays=batch_rays)
     received = []
     ready = threading.Event()
     node = Node()
@@ -92,6 +94,9 @@ def check_floor(output, simulation, description):
 
 def main():
     """Run in an isolated partition and stop only the process group we start."""
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--batch', action='store_true', help='Test the lab Bullet ray batch.')
+    args = parser.parse_args()
     output = Path(tempfile.mkdtemp(prefix='flow_cpu_camera_check_'))
     simulation = Path(get_package_share_directory('robot_simulation'))
     description = Path(get_package_share_directory('robot_description'))
@@ -99,7 +104,7 @@ def main():
         simulation / 'worlds/flow_base.sdf',
         xacro.process_file(str(description / 'urdf/flow_base.urdf.xacro'),
                            mappings={'camera_x': '0', 'camera_z': '2',
-                                     'camera_pitch': '0'}).toxml())
+                                     'camera_pitch': '0'}).toxml(), batch_rays=args.batch)
     tree = ET.parse(world)
     # Hold the robot still so ray geometry has an exact analytic reference.
     model = tree.find("world/model[@name='flow_base']")
@@ -211,7 +216,10 @@ def main():
                     process.wait(timeout=5)
                 except subprocess.TimeoutExpired:
                     continue
-    check_floor(output, simulation, description)
+    check_floor(output, simulation, description, args.batch)
+    if args.batch:
+        for name in ('gazebo.log', 'floor.log'):
+            assert 'Unsupported camera collision' not in (output / name).read_text()
 
 
 if __name__ == '__main__':

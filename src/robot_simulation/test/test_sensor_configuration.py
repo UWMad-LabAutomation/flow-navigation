@@ -27,7 +27,7 @@ def test_camera_pose_and_fov_follow_arguments():
     """The CPU camera must use the same pose as TF, including height and pitch."""
     robot_xml = description(camera_x='0.15', camera_z='1.4', camera_pitch='0.3')
     configured = configure_sensor_world(
-        WORLD, robot_xml, horizontal_fov=90, vertical_fov=60, fps=15)
+        WORLD, robot_xml, horizontal_fov=90, vertical_fov=60, fps=15, batch_rays=True)
     tree = ET.parse(configured)
     frame = tree.find("world/model/frame[@name='camera_link']/pose")
     assert frame.get('relative_to') == 'navigation_base'
@@ -40,6 +40,7 @@ def test_camera_pose_and_fov_follow_arguments():
     plugin = tree.find("world/model/plugin[@name='robot_cpu_camera::CpuCamera']")
     assert math.degrees(float(plugin.findtext('vfov'))) == pytest.approx(60)
     assert float(plugin.findtext('update_rate')) == 15
+    assert plugin.findtext('batch_rays') == 'true'
 
 
 @pytest.mark.parametrize('height,hfov,vfov', [(1.25, 90, 65), (1.5, 90, 65), (2.0, 90, 60)])
@@ -100,6 +101,7 @@ def test_cpu_camera_preserves_world_without_rendered_sensors(tmp_path):
     original_floor = before.find("world/model[@name='ground_plane']/link/collision/geometry/plane")
     assert original_floor is not None
     plugin = tree.find("world/model/plugin[@name='robot_cpu_camera::CpuCamera']")
+    assert plugin.findtext('batch_rays') == 'false'
     assert plugin is not None
     assert plugin.findtext('width') == '80'
     assert plugin.findtext('height') == '45'

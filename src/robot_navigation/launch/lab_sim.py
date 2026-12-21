@@ -93,7 +93,8 @@ def _launch_lab(context):
         (output / 'mapping_params.yaml').write_text(yaml.safe_dump(params))
     gui = _views(nav, output, flat, hallway)
     args = {name: LaunchConfiguration(name) for name in (
-        'planner', 'slam', 'camera_fps', 'use_imu', 'gui', 'use_rviz', 'robot_model')}
+        'planner', 'slam', 'camera_fps', 'camera_batch', 'use_imu', 'gui', 'use_rviz',
+        'robot_model')}
     args.update({
         'map': str(output / 'lab.yaml'), 'world': str(output / 'lab.sdf'),
         'rviz_config': str(output / 'lab.rviz'), 'gz_gui_config': gui,
@@ -108,6 +109,7 @@ def _launch_lab(context):
         args['params_file'] = str(output / 'mapping_params.yaml')
     if layered:
         args['params_file'] = str(output / 'height_params.yaml')
+        args['controller_overrides'] = str(nav / 'config/nav2_lab_omni.yaml')
     if layered or flat:
         # No blind backup: the camera cannot see behind the robot.
         trees = nav / 'behavior_trees'
@@ -169,6 +171,7 @@ def generate_launch_description():
         ),
         DeclareLaunchArgument('planner', default_value='omni', choices=['omni', 'hybrid']),
         DeclareLaunchArgument('camera_fps', default_value='10'),
+        DeclareLaunchArgument('camera_batch', default_value='true', choices=['true', 'false']),
         DeclareLaunchArgument(
             'slam', default_value='false', choices=['true', 'false'],
             description='Start with an empty map and build a flat 2D grid from the camera.'),

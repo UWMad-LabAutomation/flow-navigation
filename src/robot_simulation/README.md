@@ -108,6 +108,8 @@ joints at zero. It preserves the floor and wheel friction. Use
 above-floor obstacles reaching below 1.75 m. All 1,570 original collision shapes
 contribute. Grouping small fittings over occupied cells reduces CPU work but
 may change individual camera hits. `full_collisions:=true` keeps separate shapes.
+The generated lab uses a 5 ms physics step (200 Hz), an integer multiple of
+the IMU, EKF and wheel-odometry rates. The source world and maze retain 1 ms.
 The launch prints temporary SDF, map and view paths.
 See [navigation goals](../robot_navigation/README.md#rolling-mill-lab).
 
@@ -122,8 +124,8 @@ ramps the command at up to 0.10 m/s. One simulated 0.6 m move peaked at
 ## Default CPU camera
 
 The [CPU plugin](../robot_cpu_camera/README.md) casts physics rays against
-current collision shapes, including newly inserted objects. No renderer,
-map or simulator pose supplies depth. The temporary world under
+current collision shapes, including newly inserted objects. Neither a renderer
+nor a map supplies depth. The temporary world under
 `/tmp/flow_sensors_*` replaces the ground collision with a slab to avoid
 false DART hits. The SDF stays intact. Floor support ends at
 the visible 100 × 100 m boundary.
@@ -133,7 +135,8 @@ the visible 100 × 100 m boundary.
 | `camera_ray_width`, `camera_ray_height` | 80 × 45 | Denser rays cost more CPU |
 | `camera_hfov`, `camera_vfov` | 90°, 65° | Each between 0° and 180° |
 | `camera_near`, `camera_far` | 0.25, 6 m | Positive near below far |
-| `camera_fps` | 30 Hz | Positive, simulation time |
+| `camera_fps` | 30 Hz; lab 10 Hz | Positive, simulation time |
+| `camera_batch` | false; lab true | Use one live Bullet collision snapshot per frame instead of individual Gazebo physics queries |
 | `camera_x`, `camera_y`, `camera_z` | 0.3075, 0, 0.3205 m | Ground-referenced |
 | `camera_roll`, `camera_pitch`, `camera_yaw` | 0, auto, 0 | Radians, positive pitch down |
 

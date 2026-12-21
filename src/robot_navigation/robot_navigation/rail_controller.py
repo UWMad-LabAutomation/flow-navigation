@@ -68,6 +68,7 @@ class RailController(Node):
         self.monitor = dict(zip(sources, zip(get('monitor_min_heights'),
                                              get('monitor_max_heights'))))
         self.monitor_client = AsyncParameterClient(self, get('collision_monitor'))
+        self.monitor_probe = None
         self.monitor_futures, self.monitor_ok, self.monitor_q = [], True, None
 
         self.lock = threading.Lock()
@@ -156,6 +157,19 @@ class RailController(Node):
             return self.monitor_ok
         if not self.monitor_client.services_are_ready():
             return False
+        # The parameter service appears before Nav2 configures its cloud sources.
+        # Wait for their actual height parameters, not a wall-time startup delay.
+        if self.monitor_q is None:
+            if self.monitor_probe is None:
+                self.monitor_probe = self.monitor_client.list_parameters(list(self.monitor))
+                return False
+            if not self.monitor_probe.done():
+                return False
+            names = self.monitor_probe.result().result.names
+            self.monitor_probe = None
+            if any(f'{s}.{key}' not in names for s in self.monitor
+                   for key in ('min_height', 'max_height')):
+                return False
         values = []
         for source, (low, high) in self.monitor.items():
             values += [Parameter(f'{source}.min_height', Parameter.Type.DOUBLE, low + q),

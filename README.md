@@ -109,7 +109,9 @@ initializes AMCL and waits for a **Nav2 Goal**. The default
 [`software_gl:=auto`](src/robot_navigation/README.md#wsl-rendering) respects
 shell overrides and requests Mesa D3D12 for both windows on supported WSL
 hosts. Use `software_gl:=1` for software rendering. Defaults include Omni
-planning, a 10 Hz CPU camera and IMU fusion.
+planning, a 10 Hz CPU camera and IMU fusion. The lab uses a 5 ms physics
+step and batches all 80 × 45 rays per exposure. See the [visible motion
+checks](Progress_Reports/lab_motion_2026-12-21/README.md) for timing and clearance.
 The map uses 5 cm cells.
 By default it also runs rail control, docks and the detailed Omni profile that
 checks the deck, lift and folded arms at different heights, using exact lab
@@ -217,6 +219,9 @@ uses:
   direct sidestep and uses the Smac Omni lattice for other routes. The
   [controller overlay](src/robot_navigation/config/nav2_omni.yaml) disables
   forward-facing scoring and sets MPPI forward and lateral limits to 0.20 m/s.
+  Only the [height-aware static lab](src/robot_navigation/config/nav2_lab_omni.yaml)
+  overrides those to 0.45 m/s forward and 0.30 m/s lateral. It prefers an
+  extra 5 cm around each padded component without requiring it in tight spaces.
 - **MPPI Omni** with 1,000 candidate trajectories and 48 steps of 0.05 s,
   giving a 2.4 s prediction horizon. Default forward and sideways limits
   are 0.63 m/s, reverse is limited to 0.10 m/s, and yaw to 0.8 rad/s.

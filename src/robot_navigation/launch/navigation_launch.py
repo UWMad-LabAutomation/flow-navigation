@@ -49,8 +49,12 @@ def _navigation_servers(context, common_parameters):
         # A live or camera-built map has unseen cells that routes must be able to cross.
         lattice.append({'GridBased.allow_unknown': True})
 
+    controller = common_parameters + overrides
+    controller_overrides = LaunchConfiguration('controller_overrides').perform(context)
+    if controller_overrides:
+        controller.append(controller_overrides)
     return [
-        _nav2_node('nav2_controller', 'controller_server', common_parameters + overrides,
+        _nav2_node('nav2_controller', 'controller_server', controller,
                    remap_cmd_vel=True),
         _nav2_node('nav2_planner', 'planner_server', common_parameters + overrides + lattice),
     ]
@@ -197,6 +201,9 @@ def generate_launch_description():
     )
 
     return LaunchDescription(sensor_launch_arguments() + navigation_arguments() + [
+        DeclareLaunchArgument(
+            'controller_overrides', default_value='',
+            description='Optional controller parameters applied after the planner profile.'),
         DeclareLaunchArgument(
             'slam', default_value='false', choices=['true', 'false'],
             description='Map while driving with slam_toolbox instead of map_server and AMCL.',

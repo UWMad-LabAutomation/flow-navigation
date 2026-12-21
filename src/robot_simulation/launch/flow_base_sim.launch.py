@@ -53,6 +53,7 @@ def _launch_simulation(context):
         ray_width=int(LaunchConfiguration('camera_ray_width').perform(context)),
         ray_height=int(LaunchConfiguration('camera_ray_height').perform(context)),
         imu_enabled=use_imu,
+        batch_rays=LaunchConfiguration('camera_batch').perform(context) == 'true',
     )
     gui = LaunchConfiguration('gui').perform(context).lower()
     if gui not in ('true', 'false'):

@@ -22,6 +22,7 @@
 #include <gz/transport/Node.hh>
 #include <sdf/Element.hh>
 
+#include "robot_cpu_camera/BatchRays.hh"
 #include "robot_cpu_camera/CameraGeometry.hh"
 
 namespace robot_cpu_camera
@@ -43,6 +44,7 @@ public:
     this->near = sdf->Get<double>("near");
     this->far = sdf->Get<double>("far");
     const double rate = sdf->Get<double>("update_rate");
+    this->batch = sdf->Get<bool>("batch_rays", false).first;
     if (!std::isfinite(this->near) || !std::isfinite(this->far) ||
       this->near <= 0 || this->far <= this->near || !std::isfinite(rate) || rate <= 0)
       throw std::invalid_argument("Invalid CPU camera depth limits or rate");
@@ -97,7 +99,13 @@ public:
     this->capture = !info.paused && info.simTime >= this->next;
     if (this->capture)
     {
-      data->Data().rays = this->rays;
+      if (this->batch && !CastBatch(ecm, this->entity, this->rays, this->batchHits))
+      {
+        gzwarn << "Unsupported camera collision geometry; using Gazebo physics rays.\n";
+        this->batch = false;
+      }
+      if (!this->batch)
+        data->Data().rays = this->rays;
       // Preserve the requested average rate when the physics step does not
       // divide the camera period (e.g. 1 ms physics and 30 Hz camera).
       const auto skipped = (info.simTime - this->next) / this->period;
@@ -105,7 +113,7 @@ public:
     }
     else
     {
-      // Physics runs at 1000 Hz. Do not ray-cast on steps between camera frames.
+      // Do not ray-cast on physics steps between camera frames.
       data->Data().rays.clear();
     }
   }
@@ -116,7 +124,7 @@ public:
     if (!this->capture)
       return;
     const auto *data = ecm.Component<gz::sim::components::RaycastData>(this->entity);
-    if (!data || data->Data().results.size() != this->rays.size())
+    if (!data || (!this->batch && data->Data().results.size() != this->rays.size()))
     {
       if (!this->warned)
         gzerr << "CPU camera received no physics ray results. Check DART/Bullet support.\n";
@@ -124,10 +132,11 @@ public:
       return;
     }
     auto *bytes = this->cloud.mutable_data()->data();
+    const auto &hits = this->batch ? this->batchHits : data->Data().results;
     const float nan = std::numeric_limits<float>::quiet_NaN();
     for (size_t i = 0; i < this->rays.size(); ++i)
     {
-      const auto &hit = data->Data().results[i];
+      const auto &hit = hits[i];
       float xyz[3] = {nan, nan, nan};
       if (std::isfinite(hit.fraction) && hit.fraction >= 0 && hit.fraction <= 1 &&
         ValidDepth(hit.point, this->near, this->far))
@@ -152,9 +161,10 @@ private:
   gz::msgs::PointCloudPacked cloud;
   gz::sim::Entity entity{gz::sim::kNullEntity};
   std::vector<gz::sim::components::RayInfo> rays;
+  std::vector<gz::sim::components::RaycastResultInfo> batchHits;
   std::chrono::steady_clock::duration period{}, next{};
   double near{}, far{};
-  bool capture{false}, warned{false};
+  bool batch{false}, capture{false}, warned{false};
 };
 }  // namespace robot_cpu_camera
 

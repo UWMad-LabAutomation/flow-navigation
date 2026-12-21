@@ -70,6 +70,8 @@ class HeightMap
   }
 
 public:
+  enum class Clearance {Clear, Near, Blocked};
+
   bool active() const {return !body_.empty();}
 
   // Joint travel limits and the live joint position. Until a position is
@@ -79,6 +81,18 @@ public:
     lift_.store(std::isfinite(q) ? std::clamp(q, lift_min_, lift_max_) : std::nan(""));
   }
   bool liftKnown() const {return std::isfinite(lift_.load());}
+
+  // One broad check in open space. Only close passes need a second test
+  // against the hard envelope, at the same sampled lift position.
+  Clearance clearance(double x, double y, double yaw, double margin) const
+  {
+    const double q = lift_.load();
+    const double lo = std::isfinite(q) ? q : lift_min_;
+    const double hi = std::isfinite(q) ? q : lift_max_;
+    if (!blockedAt(x, y, yaw, lo, hi, nullptr, margin)) {return Clearance::Clear;}
+    return margin > 0.0 && !blockedAt(x, y, yaw, lo, hi) ?
+           Clearance::Near : Clearance::Blocked;
+  }
 
   void load(const std::string & path)
   {

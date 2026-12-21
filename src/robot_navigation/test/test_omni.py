@@ -46,3 +46,14 @@ def test_omni_overlay_preserves_default_transit_mode():
         assert settings['CostCritic']['consider_footprint']
     assert side['CostCritic']['trajectory_point_step'] == 1
     assert transit['CostCritic']['near_collision_cost'] == 100
+
+
+def test_lab_speed_and_soft_clearance_are_controller_only():
+    """Only speed up guarded Omni, without changing acceleration or the safety chain."""
+    lab = yaml.safe_load((CONFIG / 'nav2_lab_omni.yaml').read_text())
+    assert set(lab) == {'controller_server'}
+    follow = lab['controller_server']['ros__parameters']['FollowPath']
+    assert set(follow) == {'vx_max', 'vy_max', 'HeightCritic', 'PathFollowCritic'}
+    assert .20 < follow['vy_max'] <= follow['vx_max'] <= .63
+    assert 0 < follow['HeightCritic']['clearance_margin'] <= .05
+    assert follow['HeightCritic']['clearance_weight'] > 0

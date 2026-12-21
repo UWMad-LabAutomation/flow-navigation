@@ -11,12 +11,36 @@ from geometry_msgs.msg import TransformStamped
 import pytest
 from rclpy.qos import DurabilityPolicy, ReliabilityPolicy
 from robot_navigation.rail_clearance import RailClearance
+from robot_navigation.rail_controller import RailController
 from robot_navigation.rail_motion import RailProfile
 from robot_navigation.rail_navigation import dock_error, load_docks, map_pose, MODE_QOS
 from tf2_ros import TransformException
 
 
 NAV = Path(__file__).resolve().parents[1]
+
+
+def test_monitor_startup_waits_for_cloud_sources():
+    """Do not latch a rejected update just because the service came up before Nav2."""
+    rail = Mock(monitor={'arm': (1., 1.3)}, zero=.75, monitor_q=None, monitor_probe=None,
+                monitor_futures=[], monitor_ok=True)
+    probe = rail.monitor_client.list_parameters.return_value
+    probe.done.return_value = True
+    probe.result.return_value.result.names = ['arm.min_height']
+    sync = RailController._sync_monitor
+    assert not sync(rail, .75)
+    assert not sync(rail, .75, force=True)
+    rail.monitor_client.set_parameters.assert_not_called()
+    probe.result.return_value.result.names.append('arm.max_height')
+    assert not sync(rail, .75)
+    assert sync(rail, .75)
+    rail.monitor_client.set_parameters.assert_called_once()
+    # Rejection after configuration must still fail closed.
+    future = rail.monitor_client.set_parameters.return_value
+    future.done.return_value = True
+    future.result.return_value.results = [Mock(successful=False)]
+    assert not sync(rail, .75)
+    assert not rail.monitor_ok
 
 
 def run(profile, dt=.05, limit=120.):

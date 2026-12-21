@@ -27,6 +27,7 @@ SENSOR_ARGUMENTS = {
     'camera_hfov': ('90.0', 'Gemini 335L nominal depth horizontal field of view in degrees.'),
     'camera_vfov': ('65.0', 'Gemini 335L nominal depth vertical field of view in degrees.'),
     'camera_fps': ('30.0', 'Requested depth camera frames per simulated second.'),
+    'camera_batch': ('false', 'Cast CPU rays together against a live Bullet collision snapshot.'),
     'camera_ground_distance': ('1.0', 'Ground distance beyond the front edge for auto pitch.'),
     'camera_near': ('0.25', 'Simulated near clip; Gemini 335L ideal-range minimum in metres.'),
     'camera_far': ('6.0', 'Simulated far clip; Gemini 335L ideal-range maximum in metres.'),
@@ -44,10 +45,11 @@ RAIL_COMMAND_TOPIC = '/model/flow_base/rail/cmd_pos'
 
 def sensor_launch_arguments():
     """Declare the same sensor and mount arguments at every launch entry point."""
+    choices = {'robot_model': ['auto', 'lab_twin', 'simple'], 'camera_batch': ['true', 'false']}
     return [
         DeclareLaunchArgument(
             name, default_value=default, description=description,
-            **({'choices': ['auto', 'lab_twin', 'simple']} if name == 'robot_model' else {}))
+            choices=choices.get(name))
         for name, (default, description) in SENSOR_ARGUMENTS.items()
     ]
 
@@ -194,7 +196,7 @@ def _apply_rail(model, robot, base_link='base_link'):
 def configure_sensor_world(world_path, robot_description,
                            horizontal_fov=90.0, near=0.25, far=6.0,
                            vertical_fov=65.0, fps=30.0,
-                           ray_width=80, ray_height=45, imu_enabled=False):
+                           ray_width=80, ray_height=45, imu_enabled=False, batch_rays=False):
     """Create a run-specific world with the CPU depth camera and matching camera TF."""
     if (any(not isinstance(size, int) or size <= 0 for size in (ray_width, ray_height))
             or ray_width * ray_height > 1048576):
@@ -303,6 +305,7 @@ def configure_sensor_world(world_path, robot_description,
             'hfov': math.radians(horizontal_fov),
             'vfov': math.radians(vertical_fov),
             'near': near, 'far': far, 'update_rate': fps,
+            'batch_rays': str(batch_rays).lower(),
     }.items():
         ET.SubElement(plugin, tag).text = str(value)
 

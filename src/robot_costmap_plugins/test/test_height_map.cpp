@@ -46,6 +46,24 @@ TEST(HeightMap, RaisedArmClearsLowButHitsTallDuringTurn)
   EXPECT_TRUE(low.blocked(1.3, 0, 0));
 }
 
+TEST(HeightMap, SoftClearanceKeepsTightRoutesAndHardCollisionsDistinct)
+{
+  using Clearance = HeightMap::Clearance;
+  Costmap2D grid(60, 60, .05, -1.5, -1.5, 0);
+  const auto tall = scene(7, grid);
+  const auto low = scene(1, grid);
+  EXPECT_EQ(tall.clearance(0, 0, 0, .04), Clearance::Clear);
+  EXPECT_EQ(tall.clearance(0, .03, 0, .04), Clearance::Near);
+  EXPECT_EQ(tall.clearance(0, .03, 0, 0), Clearance::Clear);
+  EXPECT_EQ(tall.clearance(0, .06, 0, .04), Clearance::Blocked);
+  EXPECT_EQ(low.clearance(0, .06, 0, .04), Clearance::Clear);
+  auto live = scene(0, grid);
+  grid.setCost(30, 39, 254);
+  live.refresh(grid);
+  EXPECT_EQ(live.clearance(0, .03, 0, .04), Clearance::Near);
+  EXPECT_EQ(live.clearance(0, .06, 0, .04), Clearance::Blocked);
+}
+
 TEST(HeightMap, LiveObstacleAndGridAlignment)
 {
   Costmap2D grid(60, 60, .05, -1.5, -1.5, 0);

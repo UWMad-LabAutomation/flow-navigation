@@ -77,7 +77,8 @@ def test_lab_launch_defaults(monkeypatch, tmp_path):
     assert 'LIBGL_ALWAYS_SOFTWARE' not in context.environment
     for name, value in {
             'planner': 'omni', 'slam': 'false', 'hallway': 'true', 'map': '', 'layers': 'true',
-            'camera_fps': '10', 'use_imu': 'true', 'gui': 'true', 'use_rviz': 'true',
+            'camera_fps': '10', 'camera_batch': 'true',
+            'use_imu': 'true', 'gui': 'true', 'use_rviz': 'true',
             'robot_model': 'auto', 'full_collisions': 'false', 'show_ceiling': 'false'}.items():
         assert args[name] == value
     assert float(args['spawn_x']) == pytest.approx(-2.6)
@@ -111,13 +112,21 @@ def test_lab_software_gl_modes(monkeypatch, tmp_path):
 
 
 @pytest.mark.skipif(not LAB_URDF.is_file(), reason='Private lab not imported')
-def test_lab_launch_with_imported_assets(monkeypatch, tmp_path):
+@pytest.mark.parametrize('layers', ['true', 'false'])
+def test_lab_launch_with_imported_assets(monkeypatch, tmp_path, layers):
     """Execute full _launch_lab when private rolling-mill assets are present."""
     monkeypatch.setenv('ROS_LOG_DIR', str(tmp_path))
     monkeypatch.delenv('LIBGL_ALWAYS_SOFTWARE', raising=False)
     context = LaunchContext()
+    context.launch_configurations['layers'] = layers
     returned = _execute_lab_actions(context, run_launch_lab=True)
-    assert returned
+    args = dict(returned[-1].launch_arguments)
+    assert args['camera_batch'].perform(context) == 'true'
+    if 'height_params.yaml' in args.get('params_file', ''):
+        assert layers == 'true'
+        assert Path(args['controller_overrides']).name == 'nav2_lab_omni.yaml'
+    else:
+        assert 'controller_overrides' not in args
 
 
 def test_navigation_rviz_resolves_graphics_at_execution_time(wsl_gpu, monkeypatch, tmp_path):

@@ -86,6 +86,8 @@ def test_imported_lab(tmp_path, full):
     """Require a single robot, one floor, complete assets and identical occupied cells."""
     grid, origin = generate_lab(WORLDS, tmp_path, SPAWN, full, full)
     world = ET.parse(tmp_path / 'lab.sdf').find('world')
+    assert float(world.findtext('physics/max_step_size')) == .005
+    assert float(world.findtext('physics/real_time_factor')) == 1.
     assert len(world.findall("model[@name='flow_base']")) == 1
     assert world.find("model[@name='ground_plane']") is None
     base = vector(world.findtext("model[@name='flow_base']/pose"))

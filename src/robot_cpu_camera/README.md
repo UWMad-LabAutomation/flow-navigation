@@ -1,9 +1,18 @@
 # FLOW CPU camera
 
-Gazebo Harmonic casts pinhole rays against current collision geometry using
-DART’s Bullet detector and `RaycastData`. Moving and newly inserted collisions
+The camera casts pinhole rays against current Gazebo collision geometry.
+Moving and newly inserted collisions
 occlude other objects. Visuals alone produce no returns. Build from the workspace
 root with `./flow build robot_navigation`. Simulation loads the plugin automatically.
+
+The lab uses `camera_batch:=true`: [one Bullet collision world](src/BatchRays.cc)
+per exposure, populated from current collision shapes and poses. All pixels
+query that snapshot. Boxes, spheres, cylinders and triangle meshes are supported.
+Unsupported shapes switch the entire frame and subsequent frames to Gazebo's
+native DART/Bullet `RaycastData` queries. Use `camera_batch:=false` to request
+that path explicitly; it remains the default outside the lab. The two backends
+can differ at mesh edges and grazing hits. Neither uses the occupancy map.
+The `bullet` rosdep key supplies `libbullet-dev` on Ubuntu.
 
 ## Sampling and frames
 
@@ -33,6 +42,7 @@ update.
 ```bash
 colcon test --packages-select robot_cpu_camera robot_simulation
 python3 src/robot_simulation/scripts/check_cpu_camera.py
+python3 src/robot_simulation/scripts/check_cpu_camera.py --batch
 ```
 
 The isolated Gazebo check needs no display. It covers geometry, FOV, frames,
