@@ -105,8 +105,12 @@ ros2 launch robot_navigation lab_sim.py
 ```
 
 This opens Gazebo and RViz, loads the full 2-Hi mill room with the 1.5 m hallway,
-initializes AMCL and waits for a **Nav2 Goal**. It defaults to software GL,
-Omni planning, a 10 Hz CPU camera and IMU fusion. The map uses 5 cm cells.
+initializes AMCL and waits for a **Nav2 Goal**. The default
+[`software_gl:=auto`](src/robot_navigation/README.md#wsl-rendering) respects
+shell overrides and requests Mesa D3D12 for both windows on supported WSL
+hosts. Use `software_gl:=1` for software rendering. Defaults include Omni
+planning, a 10 Hz CPU camera and IMU fusion.
+The map uses 5 cm cells.
 By default it also runs rail control, docks and the detailed Omni profile that
 checks the deck, lift and folded arms at different heights, using exact lab
 geometry the real robot will not have. See
@@ -159,7 +163,7 @@ robot does not need Gazebo rendering.
 
 | Package / launch file | Purpose |
 | --- | --- |
-| `robot_navigation lab_sim.py` | Static rolling mill lab, matched 5 cm map and automatic localization. Uses Omni planning and software GL by default. |
+| `robot_navigation lab_sim.py` | Static rolling mill lab, matched 5 cm map and automatic localization. Uses Omni planning and automatic graphics selection. |
 | `robot_navigation maze_navigation_launch.py` | Generated maze, matching map, Gazebo, CPU camera/scan pipeline, IMU/EKF, AMCL, Nav2 and RViz. Normal interactive simulation. |
 | `robot_navigation navigation_launch.py` | Same navigation stack with a supplied matching `world:=...` and `map:=...`. |
 | `robot_simulation flow_base_sim.launch.py` | Gazebo base, sensors, bridges and state estimation without Nav2. |

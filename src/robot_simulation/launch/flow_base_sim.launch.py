@@ -11,14 +11,14 @@ import xml.etree.ElementTree as ET
 from ament_index_python.packages import get_package_prefix, get_package_share_directory
 from launch import LaunchDescription
 from launch.actions import (
-    AppendEnvironmentVariable, DeclareLaunchArgument, IncludeLaunchDescription,
+    AppendEnvironmentVariable, DeclareLaunchArgument, GroupAction, IncludeLaunchDescription,
     LogInfo, OpaqueFunction, SetEnvironmentVariable,
 )
 from launch.launch_description_sources import PythonLaunchDescriptionSource
 from launch.substitutions import LaunchConfiguration
 from launch_ros.actions import Node
 
-from robot_simulation.graphics_configuration import graphics_environment
+from robot_simulation.graphics_configuration import graphics_environment, is_software_gl
 from robot_simulation.sensor_configuration import (
     CAMERA_POSE_ARGUMENTS, configure_sensor_world, IMU_TOPIC,
     POINTS_TOPIC, RAIL_COMMAND_TOPIC, sensor_launch_arguments,
@@ -123,11 +123,23 @@ def _launch_simulation(context):
         LogInfo(msg=f'FLOW generated world={configured_world}'),
         gz_sim, bridge, robot_state_publisher,
     ]
-    graphics = graphics_environment()
-    if gui == 'true' and graphics:
-        actions[0:0] = [SetEnvironmentVariable(name, value)
-                        for name, value in graphics.items()] + [
-                            LogInfo(msg='FLOW WSLg GUI graphics: Mesa D3D12 GPU rendering')]
+    graphics = graphics_environment(context.environment)
+    if gui == 'true':
+        effective_env = {**context.environment, **graphics}
+        if graphics:
+            actions[2] = GroupAction(
+                scoped=True,
+                actions=[
+                    *(SetEnvironmentVariable(name, value) for name, value in graphics.items()),
+                    LogInfo(msg=(
+                        'FLOW WSLg Gazebo GUI graphics: requesting Mesa D3D12 ('
+                        + ', '.join(f'{k}={v}' for k, v in sorted(graphics.items())) + ')')),
+                    gz_sim,
+                ],
+            )
+        elif is_software_gl(effective_env):
+            actions.insert(2, LogInfo(
+                msg='FLOW Gazebo GUI graphics: software OpenGL override active'))
     if use_imu:
         actions.extend([
             Node(

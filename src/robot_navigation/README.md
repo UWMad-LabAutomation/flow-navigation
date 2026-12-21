@@ -19,6 +19,41 @@ Profiles use Gazebo, Nav2, RViz and holonomic MPPI.
 [Simulation settings](../robot_simulation/README.md) control
 mount, FOV, clipping and sampling.
 
+## WSL rendering
+
+The lab and SLAM profiles default to `software_gl:=auto`. On supported WSL
+hosts, Gazebo and RViz request Mesa D3D12 unless the shell selects software
+rendering or another driver. The maze uses the same automatic selection.
+RViz resolves its settings independently, even with `gui:=false`.
+
+| Lab and SLAM option | Effect |
+|---|---|
+| `software_gl:=auto` | Respect the shell's graphics choices and use D3D12 when available on WSL. |
+| `software_gl:=0` | Set `LIBGL_ALWAYS_SOFTWARE=0` to allow automatic selection even if the shell requested software GL. |
+| `software_gl:=1` | Remove inherited D3D12 overrides and force software GL for this launch. |
+
+During a single visible launch, run this in a second terminal at the workspace
+root to check the driver settings inherited by each GUI.
+
+```bash
+python3 src/robot_simulation/scripts/check_wsl_graphics.py
+```
+
+The [OpenGL probe](../robot_simulation/README.md#wsl-graphics-diagnostics)
+reports its own renderer. GUI environment variables show the requested
+driver. The Gemini point cloud still comes from CPU physics rays, and
+`camera_to_scan` still produces `/scan`.
+
+If a GUI cannot create a D3D12 context, use the matching software fallback
+after the previous launch has exited. Run only one command at a time.
+
+```bash
+ros2 launch robot_navigation lab_sim.py software_gl:=1
+
+env -u MESA_LOADER_DRIVER_OVERRIDE -u GALLIUM_DRIVER \
+  LIBGL_ALWAYS_SOFTWARE=1 ./flow maze
+```
+
 ## Rolling mill lab
 
 Complete the [private asset import](../robot_simulation/README.md#rolling-mill-room)
@@ -36,7 +71,7 @@ ros2 launch robot_navigation lab_sim.py
 | `map:=$HOME/robot_ws/maps/lab.yaml` | Load an existing camera map and initialize AMCL at the mapping spawn |
 | `planner:=hybrid` | Forward Hybrid A* paths with flat footprint |
 | `hallway:=false` | Closed lab |
-| `software_gl:=0` | Use normal graphics selection instead of forced software GL |
+| [`software_gl:=auto`](#wsl-rendering) | Select graphics automatically. Use `1` for software GL or `0` to clear a shell software flag. |
 
 Only static lab Omni with the imported model and height layers enables rail
 control and docks. Never combine `slam:=true` and `map:=`. Defaults include

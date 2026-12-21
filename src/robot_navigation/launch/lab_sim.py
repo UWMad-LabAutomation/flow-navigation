@@ -146,10 +146,27 @@ def _launch_lab(context):
     ]
 
 
+def _configure_lab_graphics(context):
+    """Apply explicit software_gl choices without overwriting shell defaults in auto mode."""
+    software_gl = LaunchConfiguration('software_gl').perform(context).strip().lower()
+    if software_gl == 'auto':
+        return []
+    if software_gl == '1':
+        for key in ('GALLIUM_DRIVER', 'MESA_LOADER_DRIVER_OVERRIDE'):
+            if context.environment.get(key, '').strip() == 'd3d12':
+                context.environment.pop(key, None)
+        return [SetEnvironmentVariable('LIBGL_ALWAYS_SOFTWARE', '1')]
+    return [SetEnvironmentVariable('LIBGL_ALWAYS_SOFTWARE', '0')]
+
+
 def generate_launch_description():
     """Set interactive defaults only for the lab launch."""
     return LaunchDescription([
-        DeclareLaunchArgument('software_gl', default_value='1', choices=['0', '1']),
+        DeclareLaunchArgument(
+            'software_gl', default_value='auto', choices=['auto', '0', '1'],
+            description='Graphics mode: auto uses GPU D3D12 on WSL unless overridden, '
+                        '1 forces software GL, 0 clears LIBGL_ALWAYS_SOFTWARE.',
+        ),
         DeclareLaunchArgument('planner', default_value='omni', choices=['omni', 'hybrid']),
         DeclareLaunchArgument('camera_fps', default_value='10'),
         DeclareLaunchArgument(
@@ -174,6 +191,6 @@ def generate_launch_description():
                               description='Map yaw in radians.'),
         DeclareLaunchArgument('show_ceiling', default_value='false', choices=['true', 'false']),
         DeclareLaunchArgument('full_collisions', default_value='false', choices=['true', 'false']),
-        SetEnvironmentVariable('LIBGL_ALWAYS_SOFTWARE', LaunchConfiguration('software_gl')),
+        OpaqueFunction(function=_configure_lab_graphics),
         OpaqueFunction(function=_launch_lab),
     ])

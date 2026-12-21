@@ -34,6 +34,55 @@ partition in both terminals before launching. Keep interactive tests visible.
 Use one launch per ROS domain.
 Gazebo partitions alone cannot isolate ROS topics.
 
+## WSL graphics diagnostics
+
+Run these independent checks from the workspace root in a WSLg terminal.
+They need no ROS setup and start no simulation. Each `env` override lasts
+for one command.
+
+```bash
+# Current shell
+python3 src/robot_simulation/scripts/check_wsl_graphics.py
+
+# Request Mesa D3D12
+env -u LIBGL_ALWAYS_SOFTWARE \
+  MESA_LOADER_DRIVER_OVERRIDE=d3d12 GALLIUM_DRIVER=d3d12 \
+  python3 src/robot_simulation/scripts/check_wsl_graphics.py
+
+# Force software rendering
+env -u MESA_LOADER_DRIVER_OVERRIDE -u GALLIUM_DRIVER \
+  LIBGL_ALWAYS_SOFTWARE=1 \
+  python3 src/robot_simulation/scripts/check_wsl_graphics.py
+```
+
+Read the report in three parts.
+
+1. **Host.** The WSL kernel, `/dev/dxg` and Mesa D3D12 driver file indicate
+   whether the prerequisites for automatic selection are visible.
+2. **OpenGL probe.** The script tries `glxinfo -B` (mesa-utils), then
+   `qtdiag` if GLX is unavailable or gives no renderer. Both use the shell's
+   settings. Check the vendor and renderer together. On the
+   [tested WSL display](../../Progress_Reports/wsl_graphics_2026-12-21/README.md),
+   the default was `llvmpipe` (CPU), while explicit D3D12 selected the NVIDIA
+   adapter. A missing tool or inaccessible display can leave the result
+   `unknown`. A successful script exit alone says nothing about acceleration.
+3. **Running processes.** With one visible launch in the ROS domain, repeat
+   the first command in a second terminal. Check the RViz and Gazebo **GUI**
+   PIDs separately. `Inherited D3D12 overrides` counts the two driver variables
+   set to `d3d12` in each process's initial environment. Check
+   `LIBGL_ALWAYS_SOFTWARE` too. The shell probe and the GUI can differ.
+   Only each application's own GL context can confirm its renderer.
+
+On supported WSL hosts, automatic selection completes a single `d3d12`
+driver override with its missing partner. The launch scopes these changes
+to the Gazebo simulation process group and RViz. The standalone probe
+uses your shell unchanged. See the [lab graphics options](../robot_navigation/README.md#wsl-rendering)
+for explicit software fallback and shell override handling.
+
+The [CPU camera](#default-cpu-camera) casts physics rays to generate
+`PointCloud2` under either renderer. Cloud data and `check_cpu_camera.py`
+cannot establish GPU use.
+
 ## Rolling mill room
 
 Authenticate GitHub CLI for private `lab-twin` read access. Skip the first

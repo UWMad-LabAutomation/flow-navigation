@@ -5,7 +5,9 @@ import os
 
 from ament_index_python.packages import get_package_share_directory
 from launch import LaunchDescription
-from launch.actions import DeclareLaunchArgument, IncludeLaunchDescription, OpaqueFunction
+from launch.actions import (
+    DeclareLaunchArgument, GroupAction, IncludeLaunchDescription, LogInfo, OpaqueFunction,
+)
 from launch.conditions import IfCondition
 from launch.launch_description_sources import PythonLaunchDescriptionSource
 from launch.substitutions import LaunchConfiguration
@@ -13,7 +15,7 @@ from launch_ros.actions import Node
 from launch_ros.parameter_descriptions import ParameterValue
 
 from robot_navigation.launch_arguments import navigation_arguments
-from robot_simulation.graphics_configuration import graphics_environment
+from robot_simulation.graphics_configuration import graphics_environment, is_software_gl
 from robot_simulation.sensor_configuration import (
     sensor_launch_arguments, sensor_launch_configurations,
 )
@@ -77,6 +79,28 @@ def _localization(context, sim_time_parameter, map_nodes):
                     sim_time_parameter],
         output='screen',
     )]
+
+
+def _rviz(context, rviz_config, sim_time_parameter):
+    """Launch RViz with graphics overrides resolved from the active launch environment."""
+    graphics = graphics_environment(context.environment)
+    effective_env = {**context.environment, **graphics}
+    actions = []
+    if graphics:
+        actions.append(LogInfo(msg=(
+            'FLOW WSLg RViz graphics: requesting Mesa D3D12 ('
+            + ', '.join(f'{k}={v}' for k, v in sorted(graphics.items())) + ')')))
+    elif is_software_gl(effective_env):
+        actions.append(LogInfo(msg='FLOW RViz graphics: software OpenGL override active'))
+    actions.append(Node(
+        package='rviz2',
+        executable='rviz2',
+        arguments=['-d', rviz_config],
+        additional_env=graphics,
+        parameters=[sim_time_parameter],
+        output='screen',
+    ))
+    return actions
 
 
 def generate_launch_description():
@@ -167,14 +191,9 @@ def generate_launch_description():
         output='screen',
     )
 
-    rviz = Node(
+    rviz = GroupAction(
         condition=IfCondition(use_rviz),
-        package='rviz2',
-        executable='rviz2',
-        arguments=['-d', rviz_config],
-        additional_env=graphics_environment(),
-        parameters=[sim_time_parameter],
-        output='screen',
+        actions=[OpaqueFunction(function=_rviz, args=[rviz_config, sim_time_parameter])],
     )
 
     return LaunchDescription(sensor_launch_arguments() + navigation_arguments() + [
