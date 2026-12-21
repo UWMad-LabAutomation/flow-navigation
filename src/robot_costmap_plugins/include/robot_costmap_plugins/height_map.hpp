@@ -6,6 +6,7 @@
 #include <atomic>
 #include <cmath>
 #include <fstream>
+#include <numeric>
 #include <stdexcept>
 #include <string>
 #include <vector>
@@ -31,10 +32,16 @@ class HeightMap
     Box shape;
     bool moving{false};
     std::vector<Box> solids;
-    std::vector<std::vector<int>> nearby;
+    // Candidate IDs for cell i occupy [offsets[i], offsets[i+1]).
+    std::vector<size_t> offsets;
+    std::vector<int> nearby;
   };
   std::vector<Component> body_;
   std::vector<Box> live_;
+  // Coarser bins keep the per-refresh work small for live scan marks.
+  static constexpr int tile = 4;
+  int tile_cols_{}, live_radius_{};
+  std::vector<std::vector<unsigned int>> live_tiles_;
   std::vector<int> masks_;
   int width_{}, height_{};
   double ox_{}, oy_{};
@@ -91,6 +98,10 @@ public:
     {
       throw std::runtime_error("Invalid lab height map");
     }
+    tile_cols_ = (width_ - 1) / tile + 1;
+    live_tiles_.clear();
+    live_tiles_.resize(size_t(tile_cols_) * ((height_ - 1) / tile + 1));
+    live_radius_ = 0;
     for (int i = 0; i < count; ++i) {
       auto & part = body_.emplace_back();
       int moving;
@@ -102,21 +113,36 @@ public:
       }
       part.moving = moving != 0;
       const double r = std::hypot(part.shape.hx + max_margin, part.shape.hy + max_margin);
-      part.nearby.resize(width_ * height_);
+      // Include the boundary cell even at exact contact, for every orientation.
+      const double span = std::min<double>(std::max(width_, height_), std::ceil(r / res) + 1);
+      live_radius_ = std::max(live_radius_, int(span));
       int n;
       if (!(in >> n) || n <= 0) {throw std::runtime_error("Missing static bounds");}
+      part.solids.reserve(n);
       for (int k = 0; k < n; ++k) {
-        const auto & ob = part.solids.emplace_back(readBox(in));
-        const int x0 = std::max(0, int((ob.x - ob.hx - r - ox_) / res));
-        const int y0 = std::max(0, int((ob.y - ob.hy - r - oy_) / res));
-        const int x1 = std::min(width_ - 1, int((ob.x + ob.hx + r - ox_) / res));
-        const int y1 = std::min(height_ - 1, int((ob.y + ob.hy + r - oy_) / res));
-        for (int j = y0; j <= y1; ++j) {
-          for (int u = x0; u <= x1; ++u) {
-            part.nearby[j * width_ + u].push_back(k);
-          }
-        }
+        part.solids.push_back(readBox(in));
       }
+      // Count first, then fill contiguous cell lists in file order. This avoids
+      // a separate vector and repeated allocations for each component and cell.
+      const auto visit = [&](auto emit) {
+          for (int k = 0; k < n; ++k) {
+            const auto & ob = part.solids[k];
+            const int x0 = std::max(0, int((ob.x - ob.hx - r - ox_) / res));
+            const int y0 = std::max(0, int((ob.y - ob.hy - r - oy_) / res));
+            const int x1 = std::min(width_ - 1, int((ob.x + ob.hx + r - ox_) / res));
+            const int y1 = std::min(height_ - 1, int((ob.y + ob.hy + r - oy_) / res));
+            for (int j = y0; j <= y1; ++j) {
+              for (int u = x0; u <= x1; ++u) {emit(j * width_ + u, k);}
+            }
+          }
+        };
+      auto & offsets = part.offsets;
+      offsets.resize(size_t(width_) * height_ + 1);
+      visit([&](int cell, int) {++offsets[cell + 1];});
+      std::partial_sum(offsets.begin(), offsets.end(), offsets.begin());
+      part.nearby.resize(offsets.back());
+      auto next = offsets;
+      visit([&](int cell, int k) {part.nearby[next[cell]++] = k;});
     }
     masks_.resize(width_ * height_);
     for (int & mask : masks_) {
@@ -136,9 +162,22 @@ public:
     }
     // Preserve unknown-height scan marks in otherwise free space at all heights.
     live_.clear();
+    for (auto & bin : live_tiles_) {bin.clear();}
+    const auto * costs = grid.getCharMap();
     for (int j = 0; j < height_; ++j) {
       for (int i = 0; i < width_; ++i) {
-        if (!masks_[j * width_ + i] && grid.getCost(i, j) >= 254) {
+        const int cell = j * width_ + i;
+        if (!masks_[cell] && costs[cell] >= 254) {
+          // Index by component center. Keep scan order within each tile.
+          const int x0 = std::max(0, i - live_radius_) / tile;
+          const int x1 = (i + std::min(live_radius_, width_ - 1 - i)) / tile;
+          const int y0 = std::max(0, j - live_radius_) / tile;
+          const int y1 = (j + std::min(live_radius_, height_ - 1 - j)) / tile;
+          for (int y = y0; y <= y1; ++y) {
+            for (int x = x0; x <= x1; ++x) {
+              live_tiles_[y * tile_cols_ + x].push_back(live_.size());
+            }
+          }
           live_.push_back({"scan/unknown", ox_ + (i + .5) * res,
             oy_ + (j + .5) * res, res / 2, res / 2});
         }
@@ -190,12 +229,15 @@ public:
           if (reason) {*reason = body.name + " intersects " + ob.name;}
           return true;
         };
-      const int cell = int((py - oy_) / res) * width_ + int((px - ox_) / res);
-      for (int k : part.nearby[cell]) {
-        if (intersects(part.solids[k])) {return true;}
+      const int i = int((px - ox_) / res), j = int((py - oy_) / res);
+      const int cell = j * width_ + i;
+      for (size_t k = part.offsets[cell]; k < part.offsets[cell + 1]; ++k) {
+        if (intersects(part.solids[part.nearby[k]])) {return true;}
       }
-      for (const auto & ob : live_) {
-        if (intersects(ob)) {return true;}
+      if (!live_.empty()) {
+        for (unsigned int k : live_tiles_[(j / tile) * tile_cols_ + i / tile]) {
+          if (intersects(live_[k])) {return true;}
+        }
       }
     }
     return false;

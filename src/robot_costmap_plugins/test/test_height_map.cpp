@@ -75,6 +75,32 @@ HeightMap railScene(Costmap2D & grid)
   return m;
 }
 
+TEST(HeightMap, LiveMarksAcrossTileBoundaries)
+{
+  Costmap2D grid(60, 60, .05, -1.5, -1.5, 0);
+  auto m = railScene(grid);
+  m.setLift(0.0);
+  // At maximum margin a corner reaches 0.430 m along X. The nearest
+  // edge of a mark nine cells away is 0.425 m from the component center.
+  const double yaw = std::atan2(.35, .25);
+  for (int i = 10; i < 50; ++i) {
+    double x, y;
+    grid.mapToWorld(i, 30, x, y);
+    for (int sign : {-1, 1}) {
+      grid.setCost(i + sign * 9, 30, sign > 0 ? 255 : 254);
+      m.refresh(grid);
+      std::string reason;
+      EXPECT_TRUE(m.blocked(x, y, yaw, &reason, .05));
+      EXPECT_EQ(reason, "Rail intersects scan/unknown");
+      EXPECT_FALSE(m.blocked(x, y, yaw));
+      EXPECT_FALSE(m.blocked(x, y, 0, nullptr, .05));
+      grid.setCost(i + sign * 9, 30, 0);
+      m.refresh(grid);
+      EXPECT_FALSE(m.blocked(x, y, yaw, nullptr, .05));
+    }
+  }
+}
+
 TEST(HeightMap, MovingRailFollowsLiftAndSweepsFullStroke)
 {
   Costmap2D grid(60, 60, .05, -1.5, -1.5, 0);

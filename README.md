@@ -13,6 +13,9 @@ The [rail tests](Progress_Reports/rail_travel_2026-12-19/README.md) ran headless
 The alternative `slam:=true` mode tests flat-grid navigation with slam_toolbox.
 It disables height-based travel, rail control and docking.
 
+The [offline performance report](Progress_Reports/runtime_2026-12-20/README.md)
+compares height checks, AMCL scan filtering and rail clearance on x86-64.
+
 Jetson Thor compute and Raspberry Pi control are deployment targets.
 The [readiness report](Progress_Reports/linearbot_readiness_2026-12-19/README.md)
 lists missing components including the base bridge, velocity-based rail
@@ -51,6 +54,47 @@ once with `sudo rosdep init` if it has not been configured on the machine.
 Use package manifests and rosdep for dependencies. A local pip freeze
 cannot reproduce the ROS or Gazebo installation. The workspace's `colcon.meta`
 builds the cloud-to-scan converter in Release mode.
+
+### VS Code and terminal shortcuts
+
+Open the workspace root with `code .` from WSL. Install the recommended
+extensions in the VS Code window connected to WSL. Use **Ctrl+Shift+B**
+for the first build. IntelliSense uses the compiler flags and include paths
+in `build/compile_commands.json`. Use **Terminal → Run Task** and type
+`FLOW` for the other commands. The same commands work in a terminal.
+
+| Command | Purpose |
+| --- | --- |
+| `./flow check` | Check system dependencies with rosdep |
+| `./flow build` | Build the workspace with symlink install |
+| `./flow build robot_navigation` | Build a package and its dependencies |
+| `./flow test` | Test the current build and report failures |
+| `./flow test robot_navigation` | Run only this package's tests |
+| `./flow maze seed:=42` | Start a repeatable maze with Gazebo and RViz |
+| `./flow lab` or `./flow slam` | Start the imported lab with static localization or live mapping |
+
+The active-package tasks use the file open under `src/robot_*`. Rebuild
+before testing C++ or new files. `./flow` sources ROS for its own process.
+For manual `ros2` commands, source `install/setup.bash` in your terminal.
+Codex and Claude share [AGENTS.md](AGENTS.md) through the `CLAUDE.md` import.
+
+**Debugging in WSL** — Choose a FLOW profile under **Run and Debug**
+and press **F5**.
+
+- **Maze, Lab, Lab with SLAM** run the Python launch process with the
+  debugger. Child nodes run independently. Use **Ctrl+C** in the launch
+  terminal before starting another simulation in the same ROS domain.
+- **Debug active Python test file** runs pytest on the open file. Try a
+  breakpoint in `src/robot_navigation/test/test_rail.py`.
+- **Debug C++ test** requires GDB in WSL (`sudo apt install gdb`).
+  Pick a test such as `robot_costmap_plugins/test_body_search`.
+  Its pre-launch task runs `./flow debug-build`, keeping unoptimized
+  plugins and tests in `.flow-debug/` separate from the normal build.
+- **Attach GDB** is for an existing simulated Nav2 process. Run
+  `./flow debug-build`, then `FLOW_DEBUG=1 ./flow lab`. Select the server
+  and its matching process. Linux tracing permissions may block attachment.
+  Use the C++ test profile to debug without attaching. Pausing a server
+  can trigger timeouts. Keep debugging confined to simulation.
 
 ### Rolling mill lab
 

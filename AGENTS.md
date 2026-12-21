@@ -36,17 +36,19 @@ simulation as hardware validation.
 - rail_interfaces defines contracts. navigation/robot_navigation/ owns
   lab_heights.py, rail_*, dock_manager and mode_manager. bringup is a scaffold.
 
-## Checks from workspace root
+## Commands from workspace root
+
+VS Code, Codex and Claude share `./flow`. Prefer package checks during iteration.
 
 ```bash
-source /opt/ros/jazzy/setup.bash
-colcon build --symlink-install
-source install/setup.bash
-colcon test
-colcon test-result --verbose
-ros2 launch robot_navigation maze_navigation_launch.py camera_fps:=10 use_imu:=true gui:=true use_rviz:=true
+./flow check
+./flow build                 # or ./flow build robot_navigation
+./flow test                  # or ./flow test robot_navigation
+./flow debug-build           # isolated C++ symbols under .flow-debug/
+./flow maze                  # alternatives: ./flow lab, ./flow slam
 ```
 
+The wrapper sources Jazzy. Source `install/setup.bash` for manual ROS commands.
 Rebuild C++, metadata and new files. Coordinate before stopping a user's
 launch. Use one launch per ROS domain. Keep interactive/performance checks visible.
 

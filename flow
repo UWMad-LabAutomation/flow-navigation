@@ -1,0 +1,85 @@
+#!/usr/bin/env bash
+# Shared entry point for VS Code tasks, terminals and coding agents.
+set -e
+cd "$(dirname "$0")"
+usage() {
+    cat <<'HELP'
+./flow build [package|source-file]   Build everything or a package and its dependencies
+./flow test [package|source-file]    Test an existing build and report failures
+./flow check                         Check dependencies without installing them
+./flow debug-build                   Build the three C++ plugin packages with symbols
+./flow lab|slam|maze [launch args]   Start a visible simulation and RViz
+HELP
+}
+
+action=${1:-help}
+shift || true
+case "$action" in
+    help|-h|--help) usage; exit 0 ;;
+    lab|slam|maze)
+        case "$action" in
+            lab)  launch=(lab_sim.py) ;;
+            slam) launch=(lab_sim.py slam:=true hallway:=true) ;;
+            maze) launch=(maze_navigation_launch.py camera_fps:=10 use_imu:=true) ;;
+        esac
+        exec scripts/ros-python /opt/ros/jazzy/bin/ros2 launch robot_navigation \
+            "${launch[@]}" gui:=true use_rviz:=true "$@"
+        ;;
+    build|test|debug-build|check) ;;
+    *) usage >&2; exit 2 ;;
+esac
+
+if (( $# > 1 )) || [[ $# == 1 && $action != build && $action != test ]]; then
+    usage >&2
+    exit 2
+fi
+
+source /opt/ros/jazzy/setup.bash
+selection=()
+results=build
+if (( $# )); then
+    # Accept the active editor's absolute file path as well as a package name.
+    package=$1
+    if [[ -f $1 ]]; then
+        path=$(realpath --relative-to="$PWD" -- "$1")
+        [[ $path == src/robot_*/* ]] || { echo "Select a file in src/robot_*" >&2; exit 2; }
+        package=${path#src/}
+        package=${package%%/*}
+    fi
+    if [[ ! $package =~ ^robot_[a-z0-9_]+$ || ! -f src/$package/package.xml ]]; then
+        echo "Unknown FLOW package: $package" >&2
+        exit 2
+    fi
+    if [[ $action == build ]]; then
+        selection=(--packages-up-to "$package")
+    else
+        selection=(--packages-select "$package")
+        results=build/$package
+    fi
+fi
+
+case "$action" in
+    build)
+        exec colcon build --symlink-install "${selection[@]}"
+        ;;
+    test)
+        if [[ ! -f install/setup.bash || ! -d $results ]]; then
+            echo "Run ./flow build first." >&2
+            exit 1
+        fi
+        status=0
+        colcon test "${selection[@]}" --return-code-on-test-failure || status=$?
+        colcon test-result --test-result-base "$results" --verbose || status=$?
+        exit "$status"
+        ;;
+    check)
+        exec rosdep check --from-paths src --ignore-src --rosdistro jazzy
+        ;;
+    debug-build)
+        mkdir -p .flow-debug
+        touch .flow-debug/COLCON_IGNORE
+        exec colcon build --build-base .flow-debug/build --install-base .flow-debug/install \
+            --symlink-install --packages-select robot_costmap_plugins robot_cpu_camera \
+            robot_mppi_critics --cmake-args -DCMAKE_BUILD_TYPE=Debug -DBUILD_TESTING=ON
+        ;;
+esac

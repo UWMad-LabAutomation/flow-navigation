@@ -1,0 +1,92 @@
+{
+    "version": "0.2.0",
+    "configurations": [
+        {
+            "name": "FLOW: Maze (Hybrid A*)",
+            "type": "debugpy",
+            "request": "launch",
+            "python": "${workspaceFolder}/scripts/ros-python",
+            "program": "/opt/ros/jazzy/bin/ros2",
+            "args": ["launch", "robot_navigation", "maze_navigation_launch.py",
+                     "camera_fps:=10", "use_imu:=true", "gui:=true", "use_rviz:=true"],
+            "console": "integratedTerminal",
+            "subProcess": false,
+            "justMyCode": false
+        },
+        {
+            "name": "FLOW: Lab (Omni)",
+            "type": "debugpy",
+            "request": "launch",
+            "python": "${workspaceFolder}/scripts/ros-python",
+            "program": "/opt/ros/jazzy/bin/ros2",
+            "args": ["launch", "robot_navigation", "lab_sim.py", "gui:=true", "use_rviz:=true"],
+            "console": "integratedTerminal",
+            "subProcess": false,
+            "justMyCode": false
+        },
+        {
+            "name": "FLOW: Lab (SLAM and hallway)",
+            "type": "debugpy",
+            "request": "launch",
+            "python": "${workspaceFolder}/scripts/ros-python",
+            "program": "/opt/ros/jazzy/bin/ros2",
+            "args": ["launch", "robot_navigation", "lab_sim.py", "slam:=true",
+                     "hallway:=true", "gui:=true", "use_rviz:=true"],
+            "console": "integratedTerminal",
+            "subProcess": false,
+            "justMyCode": false
+        },
+        {
+            "name": "FLOW: Debug active Python test file",
+            "type": "debugpy",
+            "request": "launch",
+            "python": "${workspaceFolder}/scripts/ros-python",
+            "module": "pytest",
+            "args": ["-q", "-s", "${file}"],
+            "cwd": "${workspaceFolder}",
+            "console": "integratedTerminal",
+            "justMyCode": false
+        },
+        {
+            "name": "FLOW: Debug C++ test (GDB)",
+            "type": "cppdbg",
+            "request": "launch",
+            "preLaunchTask": "FLOW: Build C++ debug plugins and tests",
+            "program": "${workspaceFolder}/.flow-debug/build/${input:cppTest}",
+            "cwd": "${workspaceFolder}",
+            "MIMode": "gdb",
+            "miDebuggerPath": "${workspaceFolder}/scripts/ros-gdb",
+            "setupCommands": [{ "text": "-enable-pretty-printing", "ignoreFailures": true }]
+        },
+        {
+            "name": "FLOW: Attach GDB to simulated Nav2 server",
+            "type": "cppdbg",
+            "request": "attach",
+            "program": "/opt/ros/jazzy/lib/${input:navServer}",
+            "processId": "${command:pickProcess}",
+            "MIMode": "gdb",
+            "miDebuggerPath": "${workspaceFolder}/scripts/ros-gdb"
+        }
+    ],
+    "inputs": [
+        {
+            "id": "cppTest",
+            "type": "pickString",
+            "description": "Select a FLOW test executable",
+            "options": [
+                "robot_costmap_plugins/test_body_search",
+                "robot_costmap_plugins/test_height_map",
+                "robot_costmap_plugins/test_observed_layer",
+                "robot_costmap_plugins/test_sidestep",
+                "robot_mppi_critics/test_forward_travel",
+                "robot_cpu_camera/test_camera_geometry"
+            ]
+        },
+        {
+            "id": "navServer",
+            "type": "pickString",
+            "description": "Select the executable, then its matching simulation process",
+            "options": ["nav2_planner/planner_server", "nav2_controller/controller_server"]
+        }
+    ]
+}

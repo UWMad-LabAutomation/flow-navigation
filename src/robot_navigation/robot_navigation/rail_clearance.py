@@ -31,6 +31,7 @@ class RailClearance:
         if not (self.width > 0 and self.height > 0 and count > 0
                 and self.q_min <= 0 <= self.q_max):
             raise ValueError('Invalid lab height map header')
+        self.top = self.origin + [self.width * .05, self.height * .05]
         self.components = []
         for _ in range(count):
             name = take(1)[0]
@@ -65,30 +66,33 @@ class RailClearance:
                          float(np.clip(q1, self.q_min, self.q_max))))
         c, s = math.cos(yaw), math.sin(yaw)
         rotation = np.array([[c, -s], [s, c]])
+        absolute = abs(rotation)
+        position = np.array([x, y])
         for part in self.components:
             lift = part['moving']
             z0 = part['z'][0] + (q0 if lift else 0.)
             z1 = part['z'][1] + (q1 if lift else 0.)
-            center = np.array([x, y]) + rotation @ part['center']
-            reach = abs(rotation) @ part['half']
+            center = position + rotation @ part['center']
+            reach = absolute @ part['half']
             low, high = center - reach, center + reach
-            top = self.origin + [self.width * .05, self.height * .05]
-            if (low < self.origin).any() or (high > top).any():
+            if (low < self.origin).any() or (high > self.top).any():
                 return f"{part['name']} outside map"
             boxes = part['boxes']
-            solid = boxes[(boxes[:, 4] <= z1) & (boxes[:, 5] >= z0)][:, :4]
-            names = np.array(part['names'])[(boxes[:, 4] <= z1) & (boxes[:, 5] >= z0)]
-            for group, label in ((solid, names), (self._live, None)):
+            for group, labels in ((boxes, part['names']), (self._live, None)):
                 if not len(group):
                     continue
                 delta = group[:, :2] - center
-                half = group[:, 2:]
+                half = group[:, 2:4]
                 world = (abs(delta) <= reach + half).all(axis=1)
-                local = (abs(delta @ rotation) <= part['half'] + half @ abs(rotation)).all(axis=1)
+                if labels is not None:
+                    world &= (boxes[:, 4] <= z1) & (boxes[:, 5] >= z0)
+                if not world.any():
+                    continue
+                local = (abs(delta @ rotation) <= part['half'] + half @ absolute).all(axis=1)
                 hits = np.flatnonzero(world & local)
                 if hits.size:
                     return f"{part['name']} intersects " + (
-                        label[hits[0]] if label is not None else 'a live obstacle')
+                        labels[hits[0]] if labels is not None else 'a live obstacle')
         return None
 
     def rail_sweep_blocked(self, x, y, yaw, p0=None, p1=None, position_at_zero=0.):

@@ -1,0 +1,69 @@
+{
+    "version": "2.0.0",
+    "options": { "cwd": "${workspaceFolder}" },
+    "presentation": { "reveal": "always", "panel": "dedicated", "clear": true },
+    "tasks": [
+        {
+            "label": "FLOW: Build workspace",
+            "type": "process",
+            "command": "${workspaceFolder}/flow",
+            "args": ["build"],
+            "group": { "kind": "build", "isDefault": true },
+            "problemMatcher": "$gcc"
+        },
+        {
+            "label": "FLOW: Build active package and dependencies",
+            "type": "process",
+            "command": "${workspaceFolder}/flow",
+            "args": ["build", "${file}"],
+            "group": "build",
+            "problemMatcher": "$gcc"
+        },
+        {
+            "label": "FLOW: Test workspace",
+            "type": "process",
+            "command": "${workspaceFolder}/flow",
+            "args": ["test"],
+            "group": { "kind": "test", "isDefault": true }
+        },
+        {
+            "label": "FLOW: Test active package",
+            "type": "process",
+            "command": "${workspaceFolder}/flow",
+            "args": ["test", "${file}"],
+            "group": "test"
+        },
+        {
+            "label": "FLOW: Check dependencies",
+            "type": "process",
+            "command": "${workspaceFolder}/flow",
+            "args": ["check"]
+        },
+        {
+            "label": "FLOW: Build C++ debug plugins and tests",
+            "type": "process",
+            "command": "${workspaceFolder}/flow",
+            "args": ["debug-build"],
+            "group": "build",
+            "problemMatcher": "$gcc"
+        },
+        {
+            "label": "FLOW: Run maze",
+            "type": "process",
+            "command": "${workspaceFolder}/flow",
+            "args": ["maze"]
+        },
+        {
+            "label": "FLOW: Run lab",
+            "type": "process",
+            "command": "${workspaceFolder}/flow",
+            "args": ["lab"]
+        },
+        {
+            "label": "FLOW: Run lab with SLAM",
+            "type": "process",
+            "command": "${workspaceFolder}/flow",
+            "args": ["slam"]
+        }
+    ]
+}

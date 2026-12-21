@@ -81,6 +81,24 @@ def test_map_origin_rotation_and_bounds():
     assert not walls.matches(2.325, 1.525)
 
 
+def test_wall_disk_and_map_replacement():
+    """Include the metric boundary and exclude diagonals, unknowns and wraparound."""
+    grid, scan, _ = scene()
+    grid.data[0] = 65
+    grid.data[1] = -1
+    grid.data[59] = 64
+    node = SimpleNamespace(pending=deque([scan]), tolerance=.15)
+    LocalizationScan.on_map(node, grid)
+    assert not node.pending
+    assert node.walls.matches(.175, .025)
+    assert not node.walls.matches(.175, .075)
+    assert not node.walls.matches(.075, .025)
+    assert not node.walls.matches(2.975, .025)
+    replacement, _, _ = scene()
+    LocalizationScan.on_map(node, replacement)
+    assert not node.walls.matches(.175, .025)
+
+
 def test_obstacle_sources_and_recovery():
     """Protect unfiltered observations and prevent blind full-map clearing."""
     params = yaml.safe_load((PACKAGE / 'config/nav2_flow_params.yaml').read_text())

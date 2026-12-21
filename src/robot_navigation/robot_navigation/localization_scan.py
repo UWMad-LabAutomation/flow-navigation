@@ -3,11 +3,13 @@
 
 """Gate AMCL observations against the static map, leaving /scan untouched."""
 
+from array import array
 from collections import deque
 from copy import deepcopy
 import math
 
 from nav_msgs.msg import OccupancyGrid
+import numpy as np
 import rclpy
 from rclpy.node import Node
 from rclpy.qos import DurabilityPolicy, qos_profile_sensor_data, QoSProfile
@@ -26,26 +28,34 @@ class WallMap:
 
     def __init__(self, grid, tolerance):
         """Precompute the search disk once per static map."""
-        self.grid = grid
+        self.info = grid.info
+        self.frame_id = grid.header.frame_id
         radius = tolerance / grid.info.resolution
         cells = math.ceil(radius)
-        self.offsets = [(x, y) for y in range(-cells, cells + 1)
-                        for x in range(-cells, cells + 1) if x*x + y*y <= radius**2 + 1e-6]
+        height, width = grid.info.height, grid.info.width
+        data = np.asarray(grid.data, dtype=np.int8).reshape(height, width)
+        # Shift the occupied mask over the same metric disk for every endpoint.
+        # False padding prevents walls from wrapping around the map edges.
+        occupied = np.pad(data >= 65, cells)
+        self.near_wall = np.zeros(data.shape, dtype=bool)
+        for dy in range(-cells, cells + 1):
+            for dx in range(-cells, cells + 1):
+                if dx*dx + dy*dy <= radius**2 + 1e-6:
+                    i, j = cells + dx, cells + dy
+                    self.near_wall |= occupied[j:j+height, i:i+width]
+        self.near_wall &= data >= 0
 
     def matches(self, x, y):
         """Reject unknown and off-map endpoints even beside a wall."""
-        info = self.grid.info
+        info = self.info
         i, j = math.floor(x / info.resolution), math.floor(y / info.resolution)
         if not (0 <= i < info.width and 0 <= j < info.height):
             return False
-        if self.grid.data[j * info.width + i] < 0:
-            return False
-        return any(0 <= i+dx < info.width and 0 <= j+dy < info.height and
-                   self.grid.data[(j+dy)*info.width + i+dx] >= 65 for dx, dy in self.offsets)
+        return bool(self.near_wall[j, i])
 
     def gate(self, scan, transform, min_hits):
         """Project measured endpoints into grid coordinates at the scan timestamp."""
-        origin = self.grid.info.origin
+        origin = self.info.origin
         angle = yaw(origin.orientation)
         dx = transform.translation.x - origin.position.x
         dy = transform.translation.y - origin.position.y
@@ -61,13 +71,15 @@ class WallMap:
                 hits += 1
             else:
                 result.ranges[i] = math.inf
-        return result if hits >= min_hits else without_hits(scan)
+        if hits < min_hits:
+            result.ranges = array('f', [math.inf]) * len(scan.ranges)
+        return result
 
 
 def without_hits(scan):
     """Keep timing and odometry updates while giving AMCL no wall evidence."""
     result = deepcopy(scan)
-    result.ranges = [math.inf] * len(scan.ranges)
+    result.ranges = array('f', [math.inf]) * len(scan.ranges)
     return result
 
 
@@ -115,7 +127,7 @@ class LocalizationScan(Node):
                 if self.walls is None:
                     return
                 tf = self.buffer.lookup_transform(
-                    self.walls.grid.header.frame_id, scan.header.frame_id, stamp)
+                    self.walls.frame_id, scan.header.frame_id, stamp)
             except TransformException:
                 if age < 0.12:
                     return

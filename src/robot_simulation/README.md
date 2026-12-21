@@ -1,24 +1,43 @@
 # robot_simulation
 
-This package runs the simplified FLOW base in Gazebo Harmonic. The model uses
-Gazebo's `MecanumDrive` system as a first holonomic approximation of the
-powered-caster base. It accepts forward velocity, lateral velocity, and yaw
-rate commands.
+Gazebo Harmonic’s `MecanumDrive` approximates the powered-caster FLOW base.
+It accepts forward, lateral and yaw commands. Wheel contacts at X/Y=±0.19 m
+use 0.08 m radius and anisotropic friction. Mass (80 kg), inertia, height and
+center of mass remain provisional.
 
-The [local lab-twin import](../robot_description/README.md) supplies fixed
-travel geometry for the base, lift, folded arms, grippers and passive D405s.
-`robot_model:=auto` uses those meshes when available. `lab_twin` requires
-them and `simple` selects the original box model. The generated world uses
-URDF visuals and collision boxes while the SDF retains its provisional
-80 kg dynamics and wheel contacts at X/Y=±0.19 m with radius 0.08 m.
-The Gemini enclosure and shelf are visual-only in Gazebo to avoid self-hits.
+`robot_model:=auto` selects the [imported robot](../robot_description/README.md)
+when installed. `lab_twin` requires it. `simple` uses the original box model.
+The imported geometry includes folded arms, grippers and passive D405s.
+The Gemini housing and shelf are visual-only to avoid self-hits.
+
+## Launch
+
+Build from the workspace root so `colcon.meta` optimizes the BSD
+[scan converter](../third_party/README.md). This also builds the CPU camera.
+
+```bash
+cd ~/robot_ws
+source /opt/ros/jazzy/setup.bash
+colcon build --symlink-install --packages-up-to robot_navigation
+```
+
+```bash
+source /opt/ros/jazzy/setup.bash
+source ~/robot_ws/install/setup.bash
+ros2 launch robot_simulation flow_base_sim.launch.py
+```
+
+The launch bridges `/clock`, `/cmd_vel` and sensor data. The robot description
+supplies `base_footprint -> base_link`. Each launch creates a Gazebo partition
+unless `GZ_PARTITION` is set. For external `gz` commands, export the same
+partition in both terminals before launching. Keep interactive tests visible.
+Use one launch per ROS domain.
+Gazebo partitions alone cannot isolate ROS topics.
 
 ## Rolling mill room
 
-The standalone lab launch needs read access to the private `lab-twin`
-repository for a one-time import. From a new checkout with GitHub CLI
-authenticated, run the following commands. Skip the first importer if the
-detailed robot is already installed or use the simplified fallback.
+Authenticate GitHub CLI for private `lab-twin` read access. Skip the first
+import if the robot is installed or you only need the simple fallback.
 
 ```bash
 cd ~/robot_ws
@@ -30,193 +49,44 @@ source install/setup.bash
 ros2 launch robot_navigation lab_sim.py
 ```
 
-The [scene importer](scripts/import_lab_scene.py) checks the pinned Git
-tree and downloads the archive only when assets are missing. It writes only
-verified files from `scenes/rolling_mill/urdf/` to the Git-ignored
-`worlds/lab_twin/` folder. Keep the private assets, installed copies and
-generated files local. Normal launches work offline.
+The [scene importer](scripts/import_lab_scene.py) verifies the pinned tree
+and extracts rolling-mill assets under Git-ignored `worlds/lab_twin/`. Keep
+assets, generated files and installed copies local. Later launches work offline.
 
-The [converter](robot_simulation/lab_scene.py) uses the 2-Hi machine and
-room URDF at zero joint positions. Drive, rolling and manipulation dynamics
-are outside this navigation scene. It reuses the room floor and FLOW wheel
-friction. The overhead view hides the ceiling and downlight visuals by
-default. Use `show_ceiling:=true` to restore them and move the view inside.
-All 1,570 original collision geometries contribute to the scene, including
-the floor. The 5 cm grid projects obstacles that extend above the floor and
-reach below 1.75 m. It encloses small features conservatively. The default
-physics model groups nearby small fittings into boxes only over occupied
-map cells. `full_collisions:=true` keeps each original shape separately
-at a higher CPU cost. The grouped model may change individual camera hits.
-Each launch prints its temporary SDF, occupancy map and view directory.
-See [navigation and test goals](../robot_navigation/README.md#rolling-mill-lab).
+The [converter](robot_simulation/lab_scene.py) fixes the 2-Hi machine and room
+joints at zero. It preserves the floor and wheel friction. Use
+`show_ceiling:=true` for ceiling and downlight visuals. The 5 cm grid projects
+above-floor obstacles reaching below 1.75 m. All 1,570 original collision shapes
+contribute. Grouping small fittings over occupied cells reduces CPU work but
+may change individual camera hits. `full_collisions:=true` keeps separate shapes.
+The launch prints temporary SDF, map and view paths.
+See [navigation goals](../robot_navigation/README.md#rolling-mill-lab).
 
 ## Rail joint in Gazebo
 
-With the lab-twin model the generated world has a `rail_carriage` link and a
-prismatic `linear_rail` joint under Gazebo's JointPositionController (PID with
-an integral term to hold the carriage against gravity) and JointStatePublisher.
-The launch bridges `/joint_states` and `/rail/joint_command` (joint metres,
-0 at the exported pose). The speed limit comes from the URDF; the navigation
-`rail_controller` supplies a ramped setpoint. The carriage adds 21.2 kg to the
-provisional 80 kg base. Peak measured speed in one 0.6 m move was 0.106 m/s.
+The imported `rail_carriage` adds 21.2 kg. A PID position controller holds
+`linear_rail` against gravity. Gazebo bridges `/joint_states` and
+`/rail/joint_command` in joint metres, zero at the exported pose. Navigation
+ramps the command at up to 0.10 m/s. One simulated 0.6 m move peaked at
+0.106 m/s. The future hardware interface requires velocity control.
 
-## Launch
+## Default CPU camera
 
-Build the workspace, including the `robot_cpu_camera` plugin:
+The [CPU plugin](../robot_cpu_camera/README.md) casts physics rays against
+current collision shapes, including newly inserted objects. No renderer,
+map or simulator pose supplies depth. The temporary world under
+`/tmp/flow_sensors_*` replaces the ground collision with a slab to avoid
+false DART hits. The SDF stays intact. Floor support ends at
+the visible 100 × 100 m boundary.
 
-```bash
-cd ~/robot_ws
-source /opt/ros/jazzy/setup.bash
-colcon build --symlink-install --packages-up-to robot_navigation
-```
-
-Source ROS 2 and the workspace, then run:
-
-```bash
-source /opt/ros/jazzy/setup.bash
-source ~/robot_ws/install/setup.bash
-ros2 launch robot_simulation flow_base_sim.launch.py
-```
-
-The launch file starts Gazebo, bridges the simulated command and state topics,
-and publishes the static `base_footprint` to `base_link` transform from the
-robot description.
-
-### Default CPU camera
-
-The simulated camera uses physics ray casting against the current collision
-geometry. It publishes synthetic `PointCloud2`, and `camera_to_scan` is the only
-publisher of `/scan`. No depth-image renderer is loaded. Dynamic objects and newly inserted collision
-objects are included; no map or ground-truth pose is sent to Nav2.
-
-The generated CPU world uses a thin floor collision slab with the same top
-surface and visible 100 x 100 m extent. This avoids false raised-floor ray
-returns from DART's oversized internal plane box. The source SDF and floor
-visual stay unchanged. Worlds extending beyond that area need a larger floor.
-
-The default **80 x 45 ray grid** samples the **90 x 65 degree** camera view at
-the requested **30 Hz of simulation time**, with **0.25-6.0 m optical
-depth limits** and URDF mount. `camera_ray_width` and `camera_ray_height` change
-sampling density independently of the real camera's 1280 x 800 profile.
-Higher density detects finer geometry but costs more CPU time. Rays pass
-through pixel centers, and only the closest hit is returned. Missing and
-out-of-range points are NaNs, including when an object inside the near limit
-occludes a farther object.
-
-This is an ideal geometric approximation of the Gemini 335L view.
-Thin objects can fall between rays; collision meshes may differ from visible
-surfaces. Active-stereo depth holes, noise, illumination, material behavior,
-USB transport and RGB behavior are not simulated. A separate physics IMU supplies
-gyro/accel measurements. The planned physical pipeline is Gemini 335L -> Orbbec
-ROS driver -> PointCloud2 -> camera_to_scan -> /scan -> Nav2, without Gazebo.
-This checkout has no physical Orbbec bringup launch;
-hardware calibration and validation remain separate work.
-
-For interactive navigation, keep both Gazebo and RViz visible:
-
-```bash
-ros2 launch robot_navigation maze_navigation_launch.py \
-  gui:=true camera_fps:=10
-```
-
-`gui` defaults to true so obstacles can be inserted and moved. On GPU-capable
-WSL, launch selects Mesa D3D12 for Gazebo and RViz instead of CPU software
-rendering. Explicit driver/software overrides are respected; system libraries
-are unchanged. The launch logs `FLOW WSLg GUI graphics: Mesa D3D12 GPU rendering`
-when selected. This uses the GPU for the visible interfaces; ray casting,
-navigation and state estimation remain CPU-based. The real robot needs no
-Gazebo rendering.
-
-Each launch selects a unique Gazebo partition unless `GZ_PARTITION` is already
-set, and bridges the selected world's clock into ROS `/clock`. This prevents
-an older Gazebo server from supplying a different clock or camera stream.
-To use external `gz` commands, set the same explicit `GZ_PARTITION` in both
-terminals before launching. Stop the previous ROS launch before starting a
-new one; Gazebo partitioning does not isolate ROS topic names.
-
-Generated maze walls merge occupied row runs into equivalent boxes. For seed
-1400869175 this reduces 242 collision/visual boxes to 126 without changing wall
-coverage or the map. A same-seed check with Gazebo and RViz visible and 10 Hz
-CPU sensing improved from 0.34 to 0.60 real-time factor. This machine still runs
-the full maze slower than real time; 10 Hz simulation sensing was about 6 Hz
-wall-clock sensing in that check. These are short measurements, not a guarantee
-for every maze or inserted obstacle.
-
-Check geometry, clipping, dynamic occlusion, and throughput without graphics:
-
-```bash
-python3 src/robot_simulation/scripts/check_cpu_camera.py
-```
-
-See [the CPU plugin README](../robot_cpu_camera/README.md) for implementation details.
-
-### Camera topics
-
-| ROS topic | Message type |
-| --- | --- |
-| `/camera/depth/points` | `sensor_msgs/msg/PointCloud2` |
-| `/scan` | `sensor_msgs/msg/LaserScan`, projected from camera depth |
-
-Gazebo Harmonic's point cloud uses X forward, Y left, Z up; its bridge labels
-it `camera_depth_frame`, which connects to the camera mount through the URDF.
-The launch bridges `/clock` and `/cmd_vel`. With `use_imu:=true` (default),
-raw wheel odometry is bridged to `/wheel/odometry/raw`, then given simulation
-covariances on `/wheel/odometry`. A physics-based IMU at the camera mount feeds
-`/camera/imu` at a requested 100 Hz. The CPU EKF publishes filtered `/odom` and
-`odom -> base_footprint`; Gazebo's competing odometry TF is not bridged.
-`use_imu:=false` restores direct wheel `/odom` and TF bridging. No image renderer
-is needed for the IMU. See [state estimation](../robot_state_estimation/README.md).
-`camera_to_scan`
-transforms `/camera/depth/points` into the level `camera_scan_frame`, keeps
-points 0.10 to 1.75 m above the floor, and projects their XY distances into
-a forward scan with 0.5-degree bins.
-The scan frame is at Z = 0.22 m for the existing AMCL/costmap/collision-monitor
-pipeline; it is a virtual projection plane, not the camera's physical height.
-Missing returns are reported above `range_max`, so they are discarded rather
-than treated as observed free space. Obstacles below the 0.10 m height filter
-and areas outside the camera view are not represented by this scan. The upper
-height bound includes obstacles at the fixed rail height; it does not establish
-coverage for future moving arms or overhead structures.
-
-The simulation defaults to **90 degrees horizontal / 65 degrees vertical FOV**
-and **0.25 to 6.0 m** depth clipping, taken from the Gemini 335L nominal depth
-profile and ideal range. The hardware's advertised 0.17-20 m+ working range
-depends on profile and conditions. `camera_hfov`, `camera_vfov` and
-`camera_fps` adjust the simulation. FPS must be positive, FOVs between 0 and
-180 degrees, and `0 < camera_near < camera_far`.
-The `/scan` period is set to `1 / camera_fps`, with a +/-45-degree default
-angular window and 0.25-6.0 m planar range limits. Clipping is in camera depth;
-scan ranges are horizontal distances after transforming the cloud.
-The requested rate is in simulation time; it does not guarantee 30 Hz of
-wall-clock throughput. Build from the
-workspace root to apply the scan converter's Release setting in `colcon.meta`.
-
-The physical Gemini 335L uses active stereo, includes RGB and a 6-axis IMU,
-and connects over USB 3.
-The simulation approximates ideal depth; stereo matching failures,
-USB transport and RGB behavior are not modeled. The optional physics IMU models noisy gyro/accel
-measurements, without claiming real-device calibration or exporting absolute
-simulator attitude. Its enclosure is 124 x 29 x 27 mm (width x height x depth).
-See the [official specifications](https://store.orbbec.com/products/gemini-335l)
-and [datasheet v1.6](https://www.orbbec.com/wp-content/uploads/2025/06/Gemini-330-series-Datasheet-V1.6.pdf).
-
-The default camera reference is **(0.3075, 0, 0.3205) m**, facing +X from
-the FLOW deck with its front aligned to the outer carriage face.
-The centered enclosure/optical reference is approximate; hardware needs the
-left-IR optical origin and bracket transform from measurement/calibration.
-`camera_x`, `camera_y`, `camera_z`, `camera_roll`, `camera_pitch`, and
-`camera_yaw` update both Gazebo sensing and the URDF transforms. Position
-arguments are in metres and rotations in radians; positive pitch tilts down.
-`camera_pitch:=auto` stays level at deck height. The lower edge of the view
-meets the ground at X≈0.811 m. At higher mounts auto pitch tilts down when
-needed to meet the `camera_ground_distance` target. The automatic
-calculation assumes zero roll/yaw and level ground. An explicit numeric
-`camera_pitch` overrides it. Camera pose overrides hold a fixed pose; they do
-not move or resize the fixed rail and do not animate elevator travel or tilt.
-They do not resize Nav2's fixed footprint either. Update that footprint if a
-changed camera position or orientation extends beyond the default envelope.
-Both FOVs are in degrees; `camera_near` and `camera_far` are in metres.
-For example, to make the Gemini 335L deck-mount profile explicit:
+| Parameter | Default | Constraint |
+|---|---|---|
+| `camera_ray_width`, `camera_ray_height` | 80 × 45 | Denser rays cost more CPU |
+| `camera_hfov`, `camera_vfov` | 90°, 65° | Each between 0° and 180° |
+| `camera_near`, `camera_far` | 0.25, 6 m | Positive near below far |
+| `camera_fps` | 30 Hz | Positive, simulation time |
+| `camera_x`, `camera_y`, `camera_z` | 0.3075, 0, 0.3205 m | Ground-referenced |
+| `camera_roll`, `camera_pitch`, `camera_yaw` | 0, auto, 0 | Radians, positive pitch down |
 
 ```bash
 ros2 launch robot_simulation flow_base_sim.launch.py \
@@ -224,68 +94,79 @@ ros2 launch robot_simulation flow_base_sim.launch.py \
   camera_fps:=30 gui:=true
 ```
 
-Keep `gui:=true` for interactive use. CPU sensing itself needs no renderer;
-the visible Gazebo scene still uses graphics.
-The launch creates a configured world in
-`/tmp/flow_sensors_*` and logs its path; it preserves the original world file.
-The camera body and sensing pose are derived from the expanded URDF, so mount
-changes are shared between Gazebo and ROS. Camera/bracket dynamics remain
-outside this simplified model.
-The generated world compensates for the SDF model origin being at wheel-center
-height, so `camera_z` matches ROS's ground-level base frame on the flat floor.
+Gazebo and URDF share the mount, compensating for the wheel-center SDF origin.
+Auto pitch assumes level ground and zero roll/yaw. At deck height the level view
+meets ground at X≈0.811 m. Higher mounts tilt down as needed for
+`camera_ground_distance`. Pose overrides leave the rail and footprint fixed.
+Recheck the envelope when moving the camera.
 
-Inspect the sensor after launching:
+### Camera topics
+
+The bridge publishes `/camera/depth/points` as `PointCloud2` in
+`camera_depth_frame` (X forward, Y left, Z up). First hits outside the optical
+depth range become NaNs. Near objects still occlude farther ones.
+
+`camera_to_scan` alone publishes `/scan`. It transforms points into level
+`camera_scan_frame` at Z=0.22 m, keeps heights 0.10–1.75 m, then projects
+horizontal distances into 0.5° bins. The default scan spans ±45° and
+0.25–6 m. Missing returns exceed `range_max` and never establish free space.
+Thin objects, low obstacles, overhangs and side or rear hazards can escape
+detection. Costmaps and collision monitoring use raw scans. AMCL consumes
+`/scan_localization`.
+
+With `use_imu:=true`, simulation adds covariances to `/wheel/odometry/raw`
+for `/wheel/odometry`. The mount IMU requests 100 Hz on `/camera/imu`.
+The [EKF](../robot_state_estimation/README.md) owns `/odom` and
+`odom -> base_footprint`. `use_imu:=false` restores direct wheel odometry and TF.
+
+The ideal depth model omits stereo failures, illumination, material effects,
+USB latency and RGB. Hardware needs the Orbbec driver, measured left-IR
+origin, bracket transform and sensor calibration.
+See [Gemini specifications](https://store.orbbec.com/products/gemini-335l)
+and [datasheet](https://www.orbbec.com/wp-content/uploads/2025/06/Gemini-330-series-Datasheet-V1.6.pdf).
+
+### Checks
 
 ```bash
-ros2 topic hz /camera/depth/points
+python3 src/robot_simulation/scripts/check_cpu_camera.py
+```
+
+While running, inspect the cloud in RViz with fixed frame `odom`. Empty
+floor should produce no valid scan obstacles.
+
+```bash
+timeout 6 ros2 topic hz /camera/depth/points
 ros2 topic info /scan -v
-ros2 topic echo /scan --once
-ros2 run tf2_ros tf2_echo base_link camera_depth_optical_frame
+ros2 topic echo /scan --once --field header
+timeout 4 ros2 run tf2_ros tf2_echo base_link camera_depth_optical_frame
 ```
 
-In RViz, use `odom` as the fixed frame and add a PointCloud2 display on
-`/camera/depth/points`. On an empty ground-plane world, the camera sees the
-floor but `/scan` should contain no valid obstacle ranges after filtering.
-
-For a random maze test, use the navigation launch. It generates a Gazebo
-world with collision walls and a matching Nav2 occupancy map before starting
-the simulator:
+## Maze navigation
 
 ```bash
-ros2 launch robot_navigation maze_navigation_launch.py
+ros2 launch robot_navigation maze_navigation_launch.py \
+  gui:=true camera_fps:=10
 ```
 
-Use `seed:=42` to reproduce a maze, or omit the seed for a new maze each run.
-The default 2.5 m corridors leave clearance for the revised fixed envelope
-(Nav2 X=-0.28 to +0.34 m, Y=+/-0.38 m plus 0.02 m padding) and inflation layer.
-Generated files are written to a unique directory under `/tmp` unless an
-explicit `output_dir` is supplied.
+Omit the seed for a fresh maze. The generator writes `maze_world.sdf`,
+`maze.yaml` and `maze.pgm` together. Wait for localization and navigation
+to activate before sending an RViz goal.
 
-The navigation and maze launch files forward the same sensor arguments.
-The deck camera can see the default 0.5 m-high maze walls:
+The maze uses 2.5 m corridors, 0.5 m walls and a matching map. AMCL starts
+at spawn. Use `seed:=42` for repeatability and `output_dir` to override
+temporary output. The padded travel footprint is 66 × 80 cm. Keep Gazebo
+and RViz visible to move obstacles. Supported WSL systems select Mesa D3D12
+for graphics unless overridden. Sensing, state estimation and navigation remain CPU-based throughout the run.
 
-```bash
-ros2 launch robot_navigation maze_navigation_launch.py
-```
-
-Costmaps and the collision monitor use the full camera-derived `/scan`.
-AMCL uses the map-filtered `/scan_localization`. The maze launch sets the
-initial pose automatically. Forward-view localization has limited coverage and still needs scenario
-testing; backward/sideways motion has limited
-observability. Nav2 favors +X travel while allowing slow holonomic adjustments.
-
-The standard `pointcloud_to_laserscan` 2.0.2 dependency is included under
-`src/third_party` with its upstream BSD license. Build it with the workspace:
-
-```bash
-colcon build --symlink-install --packages-up-to robot_navigation
-```
+For seed 1400869175, merging wall runs reduced boxes from 242 to 126 and
+improved real-time factor from 0.34 to 0.60 in one visible check.
+10 Hz simulated sensing yielded about 6 Hz wall-clock.
 
 ## Manual motion checks
 
-In another terminal, source the same environments and send one command at a
-time. Each command should run for about two seconds, followed by a zero command
-to stop the base:
+Use only the standalone simulator in an isolated domain without Nav2 or
+hardware. Source both environments in another terminal. Run one motion at
+a time, followed by its zero command. Expect forward, sideways, then yaw.
 
 ```bash
 ros2 topic pub --rate 10 --times 20 /cmd_vel geometry_msgs/msg/Twist \
@@ -304,24 +185,19 @@ ros2 topic pub --once /cmd_vel geometry_msgs/msg/Twist \
   "{linear: {x: 0.0, y: 0.0}, angular: {z: 0.0}}"
 ```
 
-The first command should move along +X, the second should translate sideways
-along +Y without a turn, and the third should rotate in place. Inspect the
-resulting odometry with:
-
 ```bash
 ros2 topic echo /odom --once
 ros2 topic echo /tf --once
-ros2 topic hz /odom
+timeout 6 ros2 topic hz /odom
 ```
 
-For a direct Gazebo-only check, use the equivalent Gazebo Transport command
-in a terminal sharing the launch's explicit `GZ_PARTITION`:
+For Gazebo Transport alone, share the explicit partition and stop after testing.
 
 ```bash
 gz topic -t /model/flow_base/cmd_vel -m gz.msgs.Twist \
   -p 'linear: {y: 0.25}, angular: {z: 0.0}'
 ```
 
-This is a dynamics approximation. The wheel collisions use anisotropic
-friction rather than explicit roller geometry, and the base height and COM
-remain provisional until measured hardware data is available.
+```bash
+gz topic -t /model/flow_base/cmd_vel -m gz.msgs.Twist -p 'linear: {y: 0}, angular: {z: 0}'
+```

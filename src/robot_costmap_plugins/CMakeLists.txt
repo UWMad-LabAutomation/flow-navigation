@@ -23,14 +23,14 @@ ament_target_dependencies(observed_obstacle_layer PUBLIC pluginlib sensor_msgs)
 pluginlib_export_plugin_description_file(nav2_costmap_2d layers.xml)
 
 add_library(omni_planner SHARED src/omni_planner.cpp)
-target_compile_options(omni_planner PRIVATE -O3)
+target_compile_options(omni_planner PRIVATE $<$<NOT:$<CONFIG:Debug>>:-O3>)
 ament_target_dependencies(omni_planner PUBLIC
   geometry_msgs nav2_core nav2_costmap_2d nav_msgs pluginlib rclcpp rclcpp_lifecycle
   sensor_msgs tf2 tf2_geometry_msgs tf2_ros)
 pluginlib_export_plugin_description_file(nav2_core planners.xml)
 
 add_library(height_critic SHARED src/height_critic.cpp)
-target_compile_options(height_critic PRIVATE -O3)
+target_compile_options(height_critic PRIVATE $<$<NOT:$<CONFIG:Debug>>:-O3>)
 ament_target_dependencies(height_critic
   nav2_mppi_controller nav2_costmap_2d pluginlib rclcpp rclcpp_lifecycle sensor_msgs)
 pluginlib_export_plugin_description_file(nav2_mppi_controller critics.xml)

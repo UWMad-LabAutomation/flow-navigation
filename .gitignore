@@ -6,6 +6,7 @@ cmake-build-*/
 CMakeFiles/
 CMakeCache.txt
 compile_commands.json
+.flow-debug/
 *.o
 *.a
 *.so
@@ -53,6 +54,7 @@ rosbag2_*/
 !.vscode/extensions.json
 !.vscode/launch.json
 !.vscode/tasks.json
+!.vscode/settings.json
 !.vscode/*.code-snippets
 .idea/
 

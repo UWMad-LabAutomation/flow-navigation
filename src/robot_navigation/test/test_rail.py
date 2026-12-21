@@ -92,6 +92,20 @@ def test_clearance_follows_lift_and_sweep(tmp_path):
     assert 'non-finite' in clear.blocked(math.nan, 0, 0, 0.)
 
 
+def test_clearance_keeps_first_matching_name(tmp_path):
+    """Preserve file order after excluding a box above the current sweep."""
+    path = tmp_path / 'map.txt'
+    path.write_text(
+        '40 40 -1 -1 1 -0.75 0.25\n'
+        'Rail 0 0 .2 .3 1.1 1.3 1 3\n'
+        'high 0 0 .2 .2 1.5 1.6\n'
+        'middle 0 0 .2 .2 1.2 1.3\n'
+        'low 0 0 .2 .2 1.1 1.2\n' + '0 ' * 1600)
+    clear = RailClearance(path)
+    assert clear.blocked(0, 0, .6, 0.) == 'Rail intersects middle'
+    assert clear.blocked(0, 0, .6, 0., .25) == 'Rail intersects high'
+
+
 def test_clearance_live_obstacles(tmp_path):
     """Lethal cells over free map block at every height, but not over mapped walls."""
     write_map(tmp_path / 'map.txt', 3.0)

@@ -1,0 +1,13 @@
+#!/usr/bin/env bash
+# VS Code starts debugpy without an interactive shell or the user's .bashrc.
+set -e
+root=$(cd "$(dirname "$0")/.." && pwd)
+if [[ ! -f $root/install/setup.bash ]]; then
+    echo "Run ./flow build first." >&2
+    exit 1
+fi
+source "$root/install/setup.bash"
+if [[ ${FLOW_DEBUG:-0} == 1 ]]; then
+    source "$root/.flow-debug/install/local_setup.bash"
+fi
+exec /usr/bin/python3 "$@"

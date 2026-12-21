@@ -1,0 +1,17 @@
+#!/usr/bin/env bash
+# Load shared libraries from the debug overlay, including in a fresh VS Code window.
+set -e
+root=$(cd "$(dirname "$0")/.." && pwd)
+source /opt/ros/jazzy/setup.bash
+source "$root/.flow-debug/install/local_setup.bash"
+if command -v gdb >/dev/null; then
+    exec gdb "$@"
+fi
+# Optional unpacked Ubuntu packages for WSL accounts without sudo.
+tools=$root/.flow-debug/tools/usr
+if [[ -x $tools/bin/gdb ]]; then
+    export LD_LIBRARY_PATH="$tools/lib/$(gcc -print-multiarch):$LD_LIBRARY_PATH"
+    exec "$tools/bin/gdb" --data-directory="$tools/share/gdb" "$@"
+fi
+echo "GDB is missing. Install the Ubuntu gdb package in WSL." >&2
+exit 1

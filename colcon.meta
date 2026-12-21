@@ -1,5 +1,12 @@
-# Optimize the per-point TF transform used to turn the camera cloud into /scan.
 names:
+  # Colcon merges these package databases into build/compile_commands.json.
+  robot_costmap_plugins:
+    cmake-args: [-DCMAKE_EXPORT_COMPILE_COMMANDS=ON]
+  robot_cpu_camera:
+    cmake-args: [-DCMAKE_EXPORT_COMPILE_COMMANDS=ON]
+  robot_mppi_critics:
+    cmake-args: [-DCMAKE_EXPORT_COMPILE_COMMANDS=ON]
+  # Optimize the per-point TF transform used to turn the camera cloud into /scan.
   pointcloud_to_laserscan:
     cmake-args:
       - -DCMAKE_BUILD_TYPE=Release

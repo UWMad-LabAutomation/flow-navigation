@@ -1,60 +1,38 @@
 # Sideways navigation and selective obstacle clearing
 
-These Gazebo Harmonic tests used ROS 2 Jazzy, Nav2, visible Gazebo and RViz
-with software rendering, the CPU camera at 10 Hz, wheel/gyro EKF, AMCL and a
-5 cm occupancy grid. The robot had the locally generated fixed travel pose.
-The test used simulator poses only to measure results.
+Visible Gazebo Harmonic and RViz ran with Jazzy, software GL, 10 Hz CPU
+camera, wheel/gyro EKF, AMCL and 5 cm grid. Truth supplied measurements only.
 
 ## Geometry
 
-The original 74.5 cm rail carried two base plates spanning 81 cm overall.
-Their outer edges were at -40.45 and +40.55 cm, explaining the previous
-82 cm symmetric footprint. Local flange meshes now end at ±38 cm. A before
-and after comparison of 58 travel-model elements found only two base visuals
-and two base collision boxes changed. Both visual origins, all arm link
-transforms and the original base STL digest matched. The mounts remain
-61 cm apart. Both costmaps use X from -0.28 to +0.34 m and Y from -0.38 to
-+0.38 m plus 2 cm per edge. The padded rectangle measures 66 × 80 cm.
+The 74.5 cm rail’s original plates spanned −40.45 to +40.55 cm. Local
+flanges now end at ±38 cm. Only two visuals and two collision boxes changed
+among 58 elements. Arm transforms, original STL and 61 cm spacing stayed
+fixed. With 2 cm padding per side, the footprint measures 66 × 80 cm.
 
 ## Gazebo measurements
 
-| Run | Result |
-| --- | --- |
-| [Unmodified maze, original plates](open_maze.json) | A 2.10 m lateral goal produced 2.03 m lateral displacement. Peak heading error was 2.04°. |
-| [80 cm passage, original plates](narrow_original_bases.json) | After tuning Omni-mode clearance scoring the robot reached the goal with peak heading error 2.79°. |
-| [80 cm passage, 76 cm plates](narrow_76cm.json) | Nav2 succeeded. A single 43-pose plan kept yaw at zero. Measured lateral travel was 2.033 m, peak X deviation was 2.71 cm and peak absolute yaw was 2.31°. The final center was about 6.9 cm from the requested goal, within the 8 cm tolerance. |
-| [Box moved in view](box_observations.json) | On the default Hybrid run with the original plates, the local and global maps each went from zero lethal cells to eight, then back to zero in the original box region when farther wall returns became visible. |
+- [Open maze, original plates](open_maze.json) achieved 2.03 m lateral travel
+  toward a 2.10 m goal with 2.04° peak heading error.
+- [80 cm passage, original plates](narrow_original_bases.json) succeeded
+  after Omni tuning with 2.79° peak error.
+- [76 cm plates](narrow_76cm.json) succeeded on one 43-pose zero-yaw plan.
+  Lateral travel reached 2.033 m, peak X deviation 2.71 cm, peak yaw 2.31°
+  and final error 6.9 cm within 8 cm tolerance.
+- [Moving box](box_observations.json) changed lethal cell counts in both
+  costmaps from zero to eight and back to zero when farther returns appeared.
 
-The narrow test added walls at X = -22.85 and -22.05 m (inner faces),
-spanning Y = 19.5 to 22 m. The robot entered from the north and stopped
-inside the passage. Minimum X clearance for the four padded corners in the
-final run was 4.72 cm using the wall lines extended across the whole track.
-This is a geometric estimate sampled at simulator poses. The 80 cm padded
-width runs **along** the aisle when moving sideways. The 66 cm padded length
-runs across it. A forward-facing approach would have zero nominal width margin.
+Walls at X=−22.85 and −22.05 m span Y=19.5–22 m. Sideways entry puts
+66 cm across the gap. Sampled padded corners cleared extended wall lines
+by at least 4.72 cm. Facing forward leaves zero nominal width margin.
 
-The final run recorded 78 empty raw scans among 144 paired or partially
-paired scan timestamps. The wall directly in front of the deck camera was
-inside the simulated 25 cm near clip during entry. The robot relied on
-the known map and short-term odometry during these intervals. New side
-obstacles may go unseen. Empty scans cannot confirm free space. This test
-does not establish safe operation in the actual mill, Isaac SLAM performance
-or physical robot clearance.
-
-The stock Omni lattice initially chose a roughly 90° turn on a lateral goal.
-A direct swept-footprint check now handles clear sideways goals. Two
-forward planning-only queries at 0.45 m and 0.60 m returned paths from
-the lattice fallback. The first narrow test stalled at the entrance with
-the default transit cost penalties. Omni mode now scores overlapping
-inflation bands less heavily and checks the footprint every predicted
-step. The default Hybrid settings remain available. Some runs reported
-controller timing warnings. One launch stalled during map-server activation
-before AMCL became active. A fresh launch initialized at the specified pose.
+The near wall entered the 25 cm blind zone. **78 of 144 scans were empty.**
+Navigation relied on the static map and odometry. Empty scans cannot establish
+free space. New side obstacles and physical clearance remain unverified.
 
 ## Reproduce the narrow course
 
-After building and sourcing the workspace with the updated local model, run
-the following commands from the workspace root in a free ROS domain.
+Build and source the updated local model in a free ROS domain.
 
 ```bash
 course=$(python3 Progress_Reports/sideways_2026-12-18/narrow_course.py)
@@ -65,16 +43,14 @@ LIBGL_ALWAYS_SOFTWARE=1 ros2 launch robot_navigation navigation_launch.py \
   camera_fps:=10 use_imu:=true gui:=true use_rviz:=true
 ```
 
-After activation, set a Nav2 goal at (-22.5, 20.4) pointing east. The
-robot starts at (-22.5, 22.5) pointing east. For a robot facing +90°
-in the rolling mill scene, a sidestep runs along the scene X axis. Map
-alignment and site-specific clearances still need validation.
+Start at (−22.5, 22.5) m and target (−22.5, 20.4) m, both facing east.
+Forward lattice queries at 0.45 and 0.60 m also succeeded.
+The direct sweep avoids an unnecessary lattice turn. Omni reduced inflation
+penalties after an entrance stall. Controller warnings and one map-server
+startup stall occurred.
 
-For the separate box test the unmodified seed was 4230490790. The stationary
-robot observed a 12 × 30 × 50 cm box centered at (-21.70, 22.50, 0.25) m.
-Moving the box to (-22.50, 20.50, 0.25) m exposed the wall behind it.
-Counted cells were in a small region around the original location. The
-[unit tests](../../src/robot_costmap_plugins/test/test_observed_layer.cpp)
-also cover occlusion, absent beams, repeated timestamps, valid endpoints,
-grid-boundary crossings and rolling-window motion. A hidden stale mark may
-persist until the camera sees through its cell again.
+For the Hybrid box test, use seed 4230490790. Move the 12 × 30 × 50 cm
+box from (−21.70, 22.50, 0.25) to (−22.50, 20.50, 0.25) m to reveal the wall.
+[Clearing tests](../../src/robot_costmap_plugins/test/test_observed_layer.cpp)
+cover occlusion, timestamps, endpoints and rolling windows. Hidden marks
+can persist until observed again.

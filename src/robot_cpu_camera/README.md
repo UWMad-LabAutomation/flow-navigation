@@ -1,66 +1,42 @@
 # FLOW CPU camera
 
-This Gazebo Harmonic system approximates an ideal depth camera by casting
-pinhole rays against the physics world's collision geometry. It publishes
-`gz.msgs.PointCloudPacked`, which the existing bridge converts to ROS
-`PointCloud2`. It does not use a rendering sensor, a GPU lidar, or a map as
-sensor input. It is only loaded by the simulation launch.
+Gazebo Harmonic casts pinhole rays against current collision geometry using
+DART’s Bullet detector and `RaycastData`. Moving and newly inserted collisions
+occlude other objects. Visuals alone produce no returns. Build from the workspace
+root with `./flow build robot_navigation`. Simulation loads the plugin automatically.
 
-Build normally with `colcon build --symlink-install --packages-up-to robot_navigation`.
-The `robot_simulation` launch locates the installed plugin automatically.
+## Sampling and frames
 
-The plugin creates a `RaycastData` component beneath the robot model and lets
-Gazebo's Physics system query current collision shapes. It selects the Bullet
-collision detector within DART, which supports ray queries in the installed
-Harmonic stack. Static and moving objects, including objects inserted after
-startup, participate in occlusion. A visual without collision geometry is
-not sensed. Detection accuracy also depends on collision-mesh fidelity.
+The default simulated 80 × 45 grid covers 90° × 65° at 30 Hz in simulation time.
+Adjust `camera_ray_width`, `camera_ray_height` and `camera_fps`. Sparse rays
+can miss thin objects. Scene complexity and CPU load affect wall-clock rates.
+Paused physics and intermediate updates skip ray casting.
 
-The default grid is **80 x 45 rays at 30 Hz of simulation time**, adjustable
-with `camera_ray_width`, `camera_ray_height`, and `camera_fps`. Ray density is
-independent of the real Gemini 335L's 1280 x 800 profile.
-Independent pinhole focal lengths approximate the requested 90 x 65 degree
-viewing volume; samples pass through coarse pixel centers. Sparse rays can
-miss objects smaller than their spacing. Performance depends on scene size
-and CPU capacity; the requested simulation rate is not a wall-clock guarantee.
+Rays start at the [URDF mount](../robot_description/README.md). Only the first
+hit counts. Camera-X depth must be 0.25–6 m. Near objects still occlude distant
+ones. Missing or clipped samples become XYZ NaNs with `is_dense=false`.
+The cloud uses physics timestamps and `camera_depth_frame` (X forward, Y left,
+Z up). The bridge converts `gz.msgs.PointCloudPacked` to `PointCloud2`.
+`camera_to_scan` handles TF, floor rejection and `/scan` projection.
 
-In CPU mode the generated world's `ground_plane` collision is a 0.2 m thick
-slab whose top coincides with the original plane. Its X/Y extent matches the
-plane's visible size (100 x 100 m in the supplied world); beyond that extent
-there is no floor support. This avoids inaccurate ray hits from DART's internal
-2100 m box representation of a plane, which otherwise creates false raised-floor
-returns. The source SDF and floor visual are unchanged. Custom worlds should
-provide appropriately sized floor collision geometry.
+To avoid false DART plane returns, the generated world substitutes a 0.2 m
+slab at the same surface height. Support ends at the visible floor boundary
+(100 × 100 m here). Size custom floors accordingly.
 
-The generated plugin pose shares the URDF mount, including its height and
-pitch, with compensation for the Gazebo model's wheel-center origin. Rays
-start at the optical origin and stop at the far *depth plane*. The first hit
-is retained only if its camera-X depth lies in 0.25-6.0 m. These clips use the
-Gemini 335L ideal range as a simulation policy, not its full hardware range.
-Too-near objects still occlude farther objects. Missing/out-of-range returns are XYZ NaNs and
-the organized cloud has `is_dense=false`. There is no artificial free-space
-return and no direct `/scan` publisher in this plugin.
+Sampling density is independent of the Gemini’s 1280 × 800 profile.
+Ray directions pass through pixel centers. Gazebo adjusts the mount for
+the model’s wheel-center origin and stamps each capture at its physics
+update.
 
-Cloud coordinates use `camera_depth_frame`: X forward, Y left, Z up. Frames
-are stamped with the physics simulation time for the same update. Ray work
-is disabled between camera updates and while physics is paused. The existing
-`camera_to_scan` converter handles TF, floor rejection, and planar projection.
-
-This is an ideal geometric approximation. It does not reproduce active-stereo
-matching, illumination, material effects, USB latency, noise, or depth holes.
-The planned hardware path uses the Orbbec driver and its calibrated frames,
-followed by `PointCloud2 -> camera_to_scan -> /scan -> Nav2`; physical bringup
-is not implemented here. See the [Gemini 335L specifications](https://store.orbbec.com/products/gemini-335l)
-and [robot geometry](../robot_description/README.md) for the deck mount.
-
-Validation:
+## Validation
 
 ```bash
 colcon test --packages-select robot_cpu_camera robot_simulation
 python3 src/robot_simulation/scripts/check_cpu_camera.py
 ```
 
-The live check runs without DISPLAY or headless rendering. It checks a
-collision-only wall, both FOVs, frame conventions, dynamic insertion/movement,
-near/far clipping, first-hit occlusion, and publication rate. Test worlds use
-their own Gazebo partition and are stopped when the check finishes.
+The isolated Gazebo check needs no display. It covers geometry, FOV, frames,
+moving obstacles, clipping, occlusion and rate. This ideal model omits stereo
+failures, lighting, material effects, noise and USB latency. Physical
+[Gemini 335L](https://store.orbbec.com/products/gemini-335l) integration needs
+the Orbbec driver and calibrated transforms.
