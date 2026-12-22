@@ -21,7 +21,7 @@ from launch_ros.actions import Node
 import numpy as np
 from robot_navigation.lab_heights import configure, wait_recovery
 from robot_simulation.lab_scene import check_spawn, generate_lab, RESOLUTION
-from robot_simulation.layout import default_people, load_layout
+from robot_simulation.layout import load_layout, walkers
 from robot_simulation.person import parse_people
 import yaml
 
@@ -42,11 +42,8 @@ def _views(nav, output, flat, hallway, grid=None, origin=None):
         # A camera map's frame is the starting pose, so keep "ahead at start" up.
         view.update({'Scale': 70, 'Angle': -math.pi / 2, 'X': 0.0, 'Y': 0.0})
     elif origin is not None:
-        # Centre the whole generated map. RViz scale is pixels per metre.
-        size = np.array(grid.shape[::-1]) * RESOLUTION
-        centre = origin + size / 2
-        view.update({'Scale': float(min(1300 / size[1], 800 / size[0])), 'Angle': math.pi,
-                     'X': float(centre[0]), 'Y': float(centre[1])})
+        # The user's preferred plan view of the generated lab (RViz scale is pixels per metre).
+        view.update({'Scale': 42.0, 'Angle': math.pi, 'X': -6.45, 'Y': -4.475})
     elif hallway:
         view.update({'Scale': 60, 'Angle': 0.0, 'X': -1.0, 'Y': -3.5})
     else:
@@ -79,7 +76,8 @@ def _launch_lab(context):
                   for key in ('spawn_x', 'spawn_y', 'spawn_yaw'))
     if not all(map(math.isfinite, spawn)):
         raise ValueError('Lab spawn must have finite X, Y and yaw')
-    ceiling = LaunchConfiguration('show_ceiling').perform(context) == 'true'
+    roof = LaunchConfiguration('ceiling').perform(context) == 'true'
+    ceiling = roof and LaunchConfiguration('show_ceiling').perform(context) == 'true'
     full = LaunchConfiguration('full_collisions').perform(context) == 'true'
     slam = LaunchConfiguration('slam').perform(context) == 'true'
     hallway = LaunchConfiguration('hallway').perform(context) == 'true'
@@ -92,15 +90,18 @@ def _launch_lab(context):
     # A camera-built map is flat and its frame is the mapping run's starting pose.
     flat = slam or bool(saved)
     shadows = LaunchConfiguration('shadows').perform(context) == 'true'
+    furnish = LaunchConfiguration('furnishings').perform(context) == 'true'
     text = LaunchConfiguration('people').perform(context)
+    walking = []
     if text == 'auto':
-        # Out of the way past the hallway's open end, facing back toward it.
         if layout:
-            text = default_people(load_layout(worlds, layout))
+            # The layout's people walk their routes without stopping.
+            text, walking = '', walkers(load_layout(worlds, layout))
         else:
+            # Out of the way past the hallway's open end, facing back toward it.
             text = DEFAULT_PERSON if hallway else ''
     grid, origin = generate_lab(worlds, output, spawn, ceiling, full, hallway, shadows,
-                                parse_people(text), layout or None)
+                                parse_people(text), layout or None, walking, furnish, roof)
     params = yaml.safe_load((nav / 'config/nav2_flow_params.yaml').read_text())
     cm = params['global_costmap']['global_costmap']['ros__parameters']
     travel = Path(get_package_share_directory('robot_description')) / 'urdf/lab_twin/travel.xacro'
@@ -219,17 +220,22 @@ def generate_launch_description():
         DeclareLaunchArgument('spawn_y', default_value='0.9', description='Map Y in metres.'),
         DeclareLaunchArgument('spawn_yaw', default_value=str(-math.pi / 2),
                               description='Map yaw in radians.'),
+        DeclareLaunchArgument('ceiling', default_value='true', choices=['true', 'false'],
+                              description='false removes every ceiling and light panel.'),
         DeclareLaunchArgument('show_ceiling', default_value='false', choices=['true', 'false']),
         DeclareLaunchArgument(
             'layout', default_value='mse_lab_approx',
             description="Walls and floors around the lab from layouts/<name>.yaml. Use '' "
                         'for the older fixed hallway (hallway:=).'),
+        DeclareLaunchArgument('furnishings', default_value='true', choices=['true', 'false'],
+                              description='Add visual-only furniture to the sealed layout rooms.'),
         DeclareLaunchArgument('shadows', default_value='true', choices=['true', 'false'],
                               description='Cast shadows. Turn off to gain GUI frame rate.'),
         DeclareLaunchArgument(
             'people', default_value='auto',
-            description="Kinematic people as 'x,y,yaw;x,y,yaw'. auto puts one past the "
-                        "hallway end, '' none. They are refused inside the lab room."),
+            description="Standing people as 'x,y,yaw;x,y,yaw'. auto uses the layout's walking "
+                        "people (or one past the old hallway's end), '' none. They are refused "
+                        'inside the lab room.'),
         DeclareLaunchArgument('full_collisions', default_value='false', choices=['true', 'false']),
         OpaqueFunction(function=_configure_lab_graphics),
         OpaqueFunction(function=_launch_lab),

@@ -114,15 +114,59 @@ at the lab door) and rotates it so plan west is lab south. The lab, its docks an
 stay where they are. Gaps between spaces become 0.1 m walls, and `openings` cut doors.
 The middle rooms use explicit wall lines (chamfers, a V notch, partitions) with glass windows,
 a pillar, and a ceiling with light panels, all by default. `show_ceiling:=true` roofs every
-space. Glass is solid to the sensors. The launch views show plan north up.
-[`person.py`](robot_simulation/person.py) builds a 1.71 m, 70 kg kinematic person from
-cylinders, a box and a sphere (the batched camera has no capsule support), refuses poses
-in the rolling-mill room, and `person_keepout.txt` in the launch directory gives that
-rectangle for a future walker. Gazebo-side motion is not yet verified.
+space, and `ceiling:=false` removes every ceiling and light panel (including the lab's). Glass is solid to the sensors. The four middle-room doors reuse the lab's door model, closed,
+on the chamfered walls. Loop hallways are 2.4 m wide, openings have 2.14 m lintels, and
+`corner_cuts` chamfer the lobby corners: the diagonal is mitred into the wall faces it meets, and only
+its free triangle is floored. The launch views show plan north up.
+[`person.py`](robot_simulation/person.py) builds a 1.71 m, 70 kg person from cylinders, a box
+and a sphere (the batched camera has no capsule support), refuses poses in the rolling-mill room,
+and `person_keepout.txt` in the launch directory gives that rectangle. In the layout the person walks the closed `routes` loop at 0.6 m/s, never stopping.
+[`person_walker.py`](robot_simulation/person_walker.py) is a Gazebo Python system that sets its
+pose from simulation time, so the walk is the same at any real-time factor. The route keeps to
+the right of each hallway about 10 cm from the walls and is checked against the map at launch.
+Set `FLOW_WALKER_LOG=/path/file` to record its poses. Robot-person contact is not yet verified.
 The generated lab uses a 5 ms physics step (200 Hz), an integer multiple of
 the IMU, EKF and wheel-odometry rates. The source world and maze retain 1 ms.
 The launch prints temporary SDF, map and view paths.
 See [navigation goals](../robot_navigation/README.md#rolling-mill-lab).
+
+The five sealed middle rooms hold visual-only materials-lab furniture (benches, polishers,
+furnaces, a universal testing machine, fume hoods, a glovebox, shelving). The primitives are in
+[`furnishing.py`](robot_simulation/furnishing.py) and the placements are the `furnishings:` block of
+the layout YAML, keyed by the `rooms:` bounds. Nothing has collisions, because the rooms are sealed
+and the glass is solid to the sensors. `furnishings:=false` leaves the rooms empty.
+
+Room 150, beside the lab, holds solid props ([`props.py`](robot_simulation/props.py)): three
+gray machines and two stacks of cartons, each with a matching box collision, so they appear in the
+map and the camera. They leave an open S-shaped route from the lab door to the west door, at least
+1.1 m wide everywhere (a test checks that an 0.8 m robot fits), and they touch each other and both
+walls, so the back of the room is sealed. Old machines (lathe, mill, drill press, bandsaw, tool
+chest, grinder) fill that back space as visuals only. The cartons are drawn with the Gazebo Fuel
+cardboard-box mesh in `worlds/props/cardboard_box/` (CC0 per Fuel, see its `LICENSE.md`). The
+`props:` block of the layout sets the solids and `wall_doors:` mounts the lab's closed door and a
+men's-room sign on a wall face with nothing behind it; the door is solid like the wall.
+
+Two wall-mounted electrical boxes (solid, with a conduit down to the floor) sit in room 150, one
+on the north wall by the closet's corner and one on the lab wall south of the lab door. A wire-EDM machine with a water tank stands on the east wall of room 142
+(the `edm` prop in `props:`). It is a solid box, and its tank is the sample pickup and a future dock
+spot, so its front corridor stays at least 1 m wide.
+
+Room 142 and its vestibule are furnished as a materials lab: procedural machines (testing machine,
+furnaces, fume hoods, glovebox, mill, lathe, benches) plus Gazebo Fuel models from Open Robotics
+(vending machines, metal cabinets, storage racks, fridges, drums). Every item has a box collision,
+and a test checks that an 0.8 m robot can still drive through both rooms. The `models:` block
+places Fuel models, which are drawn with their meshes, and `solid_rooms:` makes the furniture in a
+room solid. All third-party meshes are in `worlds/props/` with credit in `CREDITS.md`. They are
+CC BY 4.0 or CC0 according to Fuel, so check the licenses before any release. The two vending
+machines stand against the west wall of the south-west lobby, below the cut corner. The fire
+extinguisher is in a glass case set into the south hall's west wall (`extinguisher_cases:`), centred
+between the south wall and the machines, with the frame 8 cm proud of the wall. Three stacks of
+cartons sit along the north hall's north wall, with two shrink-wrapped crates and a machine east of
+them. The walker's route steps around the machines, crates and cartons.
+
+The loop hallways (`tile_floors:`) use 1 ft marble and beige tiles on the diagonal; the texture is
+`worlds/props/hall_tile/hall_tile.png`, drawn by `scripts/make_hall_tile.py`. All other spaces keep
+the lab's concrete.
 
 ## Rail joint in Gazebo
 
@@ -264,3 +308,8 @@ gz topic -t /model/flow_base/cmd_vel -m gz.msgs.Twist \
 ```bash
 gz topic -t /model/flow_base/cmd_vel -m gz.msgs.Twist -p 'linear: {y: 0}, angular: {z: 0}'
 ```
+
+Room 129, the large room with no windows, is dressed by the `fitout:` block of the layout: a wall
+liner, board floor, mat, framed pictures, a cot, lamps, chests, a wardrobe and a small television on
+a column. It is drawn only (no collisions), is skipped by `furnishings:=false`, and its meshes are
+credited in `worlds/props/CREDITS.md`. The textures come from `scripts/make_prop_textures.py`.

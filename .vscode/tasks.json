@@ -54,6 +54,12 @@
             "args": ["maze"]
         },
         {
+            "label": "FLOW: Follow robot in Gazebo (third person)",
+            "type": "process",
+            "command": "${workspaceFolder}/flow",
+            "args": ["follow"]
+        },
+        {
             "label": "FLOW: Run lab",
             "type": "process",
             "command": "${workspaceFolder}/flow",

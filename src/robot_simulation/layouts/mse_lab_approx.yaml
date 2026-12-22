@@ -48,28 +48,31 @@ walls:
   partition_129:
     closed: false
     points: [[-5.1, 6.4], [-5.1, 2.45]]
+  # Across the west hall just before its last window, with a 2 m doorway ('doorways').
+  hall_double_door:
+    closed: false
+    points: [[-10.6, 7.0], [-8.2, 7.0]]
+
+  # Across the north hall at the V notch's left corner, with a 2 m doorway ('doorways').
+  north_hall_frame:
+    closed: false
+    points: [[-3.6, 10.5], [-3.6, 12.9]]
 
 # Windows [east, north, width] snapped to the nearest wall line. Glass is solid to the
 # sensors, so the robot cannot see through it.
 # Cuts the hallway's outer corners where the lobbies step out, like the block's chamfers.
 # Each is a free square, so its walls are dropped, and a diagonal wall closes it.
 corner_cuts:
-  - square: [-11.8, 8.1, -10.6, 9.1]
-    line: [[-10.6, 7.9], [-11.8, 9.1]]
+  - square: [-11.8, 7.9, -10.6, 9.1]
+    line: [[-10.65, 7.9], [-11.8, 9.05]]
   - square: [-11.6, 3.6, -10.6, 4.6]
-    line: [[-10.6, 4.6], [-11.6, 3.6]]
-
-# A double doorway across the south hall, before the door into room 150: a 2 m opening
-# cut by 'doorways' below, with a lintel.
-hall_walls:
-  hall_double_door:
-    closed: false
-    points: [[-4.7, 0.0], [-4.7, 2.4]]
+    line: [[-10.65, 4.6], [-11.65, 3.6]]
 
 # Frames (lintel and trim) above these openings at the lab door's own height.
 headers: [lab_door, room_150_door, double_door, room_142_gap]
 door_height: 2.14
 
+window_frame: 0.05   # black frame bar width
 window_sill: 0.9
 window_head: 2.1
 windows:
@@ -79,13 +82,10 @@ windows:
   - [-8.15, 8.2, 1.2]
   - [-8.15, 5.0, 1.2]
   - [-6.05, 2.45, 1.2]
-  - [-3.0, 2.45, 1.2]
-  - [0.15, 8.2, 1.2]
-  - [0.15, 5.0, 1.2]
 
-# A structural pillar in the north-west lobby (square, turned 45 degrees like the plan).
+# A round structural pillar on open floor in the north-west lobby.
 pillars:
-  - {center: [-9.2, 10.0], size: 0.3, yaw_deg: 45}
+  - {center: [-10.2, 11.0], diameter: 0.5}
 
 # Ceiling light panels [east, north], one per middle room. The middle rooms are roofed by
 # default. show_ceiling:=true roofs everything.
@@ -103,8 +103,6 @@ openings:
   double_door:   [0.45, 10.35, 2.45, 10.55]  # 2 m, north hall into room 142
   room_142_gap:  [2.95, 4.9, 3.15, 7.7]      # 2.8 m gap in the partition
 
-# Default person [east, north, yaw] in the plan frame, standing in the north hall.
-people: [[-6.0, 11.7, 0.0]]
 
 # Closed doors from the lab's own door model, on the chamfered walls of the middle rooms
 # [east, north, width]. These rooms are never entered.
@@ -116,4 +114,222 @@ doors:
 
 # Open doorways through a wall line, with a lintel [east, north, width].
 doorways:
-  - [-4.7, 1.2, 2.0]
+  - [-9.4, 7.0, 2.0]
+  - [-3.6, 11.7, 2.0]
+
+# A person who walks this closed route at 0.6 m/s (half walking speed, so the camera can
+# follow it) and never stops. The route keeps to the
+# right-hand side of each hallway: about 0.38 m from the wall, which leaves roughly 10 cm
+# between the wall and the person's arms, and goes down one side of a hallway and back up
+# the other. Waypoints are [east, north, corner radius]. The short jogs near the doorways
+# keep the body inside the 2 m frames. The route is checked against the generated map.
+routes:
+  loop:
+    - [5.22, 11.85, 0.45]      # north hall, east end, westbound clear of the crates
+    - [0.5, 11.85, 0.4]        # and the cartons along the north wall
+    - [-4.6, 11.85, 0.3]       # through the 2 m frame at the notch
+    - [-5.6, 12.52, 0.3]
+    - [-11.82, 12.52, 0.7]     # north-west corner
+    - [-11.82, 9.68, 0.5]      # down the lobby's west wall, then along the cut corner
+    - [-10.22, 8.34, 0.5]
+    - [-10.22, 8.2, 0.3]
+    - [-9.95, 7.5, 0.3]        # through the 2 m frame in the west hall
+    - [-9.95, 6.5, 0.3]
+    - [-10.22, 5.8, 0.3]
+    - [-10.22, 4.37, 0.5]
+    - [-10.6, 3.6, 0.5]        # past the vending machines' fronts, about 10 cm clear
+    - [-10.6, 1.0, 0.5]
+    - [-9.9, 0.38, 0.5]        # then east along the south wall
+    - [-7.1, 0.38, 0.7]
+    - [-7.1, 1.91, 0.4]        # north to the block's chamfer and up its west face
+    - [-8.58, 3.59, 0.5]
+    - [-8.58, 5.8, 0.3]
+    - [-8.85, 6.5, 0.3]        # through the west hall frame on the block side
+    - [-8.85, 7.5, 0.3]
+    - [-8.58, 8.2, 0.3]
+    - [-8.58, 9.23, 0.5]       # along the north-west chamfer, then east along the block
+    - [-6.93, 10.88, 0.5]
+    - [-5.4, 10.88, 0.3]
+    - [-4.6, 11.15, 0.3]       # through the frame at the notch
+    - [-2.6, 11.15, 0.3]
+    - [-1.8, 10.88, 0.3]
+    - [5.22, 10.88, 0.45]      # east end, turn around
+
+walkers:
+  - {route: loop, speed: 0.6, start: 0.0}
+
+# Inner faces of the sealed middle rooms [east_min, north_min, east_max, north_max].
+rooms:
+  lab_116:  [-8.10, 6.45, -5.55, 10.40]
+  lab_122a: [-5.45, 6.45, -2.95, 10.40]
+  lab_122b: [-2.85, 6.45, 0.10, 10.40]
+  lab_142w: [-8.10, 2.50, -5.15, 6.35]
+  lab_129:  [-5.05, 2.50, 0.10, 6.35]
+  room_150_back: [-3.70, -3.50, 0.00, -1.55]   # Sealed off behind the props.
+  vestibule_142: [0.20, 1.95, 3.00, 10.40]     # Open rooms: their furniture is solid.
+  room_142: [3.10, 1.95, 7.70, 10.40]
+
+# Materials-lab furniture, visual only (the rooms are sealed). 'at' is the footprint centre
+# [east, north]; 'facing' is the direction the front faces in degrees (0 east, 90 north).
+# Items in 'on' sit on the parent, 'at' in its own frame (x along its length).
+solid_rooms: [vestibule_142, room_142]
+furnishings:
+  vestibule_142:
+    - {type: fume_hood, width: 1.5, at: [0.68, 6.9], facing: 0}
+    - {type: box_furnace, at: [0.605, 5.45], facing: 0}
+    - {type: bench, length: 2.0, at: [0.605, 3.8], facing: 0, on: [{type: tube_furnace, at: [-0.3, 0.0]}, {type: ball_mill, at: [0.65, 0.0]}]}
+    - {type: gas_cylinder, color: green, at: [0.34, 2.25], facing: 0}
+    - {type: gas_cylinder, color: blue, at: [0.34, 2.5], facing: 0}
+    - {type: utm, at: [2.665, 3.513], facing: 180}
+  room_142:
+    - {type: fume_hood, width: 1.5, at: [4.0, 9.92], facing: 270}
+    - {type: fume_hood, width: 1.5, at: [5.6, 9.92], facing: 270}
+    - {type: utm, at: [7.365, 4.763], facing: 180}
+    - {type: milling_machine, at: [7.37, 3.493], facing: 180}
+    - {type: lathe, at: [7.47, 2.5], facing: 180}
+    - {type: bench, length: 2.0, at: [4.6, 2.355], facing: 90, on: [{type: polisher, at: [-0.55, 0.0]}, {type: polisher, at: [0.1, 0.0]}, {type: microscope, at: [0.7, 0.05]}]}
+    - {type: tool_chest, at: [5.95, 2.205], facing: 90}
+    - {type: drill_press, at: [6.58, 2.14], facing: 90}
+    - {type: bench, length: 1.8, at: [4.94, 6.05], facing: 180, on: [{type: microscope, at: [-0.5, 0.0]}, {type: hardness_tester, at: [0.4, 0.0]}, {type: monitor, at: [-0.1, -0.05]}]}
+  room_150_back:   # Visual only, behind the props where the robot cannot go.
+    - {type: milling_machine, at: [-3.23, -3.2], facing: 90}
+    - {type: drill_press, at: [-2.5, -3.2], facing: 90}
+    - {type: bandsaw, at: [-2.1, -2.65], facing: 90}
+    - {type: lathe, at: [-1.3, -3.2], facing: 90}
+    - {type: tool_chest, at: [-0.375, -3.1], facing: 90}
+    - {type: grinder_stand, at: [-0.4, -2.6], facing: 90}
+  lab_116:    # Sample preparation: grinding and polishing, wet bench.
+    - {type: bench, at: [-5.925, 8.6], facing: 180, length: 2.0,
+       on: [{type: polisher, at: [-0.55, 0.0]}, {type: polisher, at: [0.1, 0.0]},
+            {type: microscope, at: [0.7, 0.05]}]}
+    - {type: sink_counter, at: [-7.2, 6.825], facing: 90, length: 1.4}
+    - {type: tall_cabinet, at: [-5.95, 6.70], facing: 90, width: 0.8}
+    - {type: stool, at: [-6.75, 8.1], facing: 0}
+    - {type: stool, at: [-6.75, 9.0], facing: 0}
+    - {type: bin, at: [-5.8, 10.05], facing: 0}
+  lab_122a:   # Heat treatment: furnaces, gas bottles and a fume hood.
+    - {type: box_furnace, at: [-4.2, 6.825], facing: 90}
+    - {type: gas_cylinder, at: [-5.3, 6.65], facing: 0, color: green}
+    - {type: gas_cylinder, at: [-5.3, 6.89], facing: 0, color: blue}
+    - {type: gas_cylinder, at: [-5.3, 7.13], facing: 0, color: steel}
+    - {type: bench, at: [-5.075, 8.5], facing: 0, length: 1.8,
+       on: [{type: tube_furnace, at: [-0.3, 0.0]}, {type: ball_mill, at: [0.65, 0.0]}]}
+    - {type: fume_hood, at: [-3.415, 8.0], facing: 180, width: 1.5}
+    - {type: stool, at: [-4.2, 8.4], facing: 0}
+  lab_122b:   # Characterization: microscopy and data.
+    - {type: computer_desk, at: [-0.275, 8.4], facing: 180, length: 1.8}
+    - {type: chair, at: [-1.05, 8.4], facing: 0}
+    - {type: bench, at: [-1.5, 6.825], facing: 90, length: 2.2,
+       on: [{type: microscope, at: [-0.6, 0.0]}, {type: microscope, at: [0.2, 0.0]},
+            {type: monitor, at: [0.8, -0.05]}]}
+    - {type: whiteboard, at: [-2.83, 8.2], facing: 0, width: 1.6}
+    - {type: stool, at: [-1.5, 7.6], facing: 0}
+  lab_142w:   # Mechanical testing.
+    - {type: utm, at: [-5.45, 4.6], facing: 180}
+    - {type: bench, at: [-6.75, 5.975], facing: 270, length: 2.2,
+       on: [{type: hardness_tester, at: [0.5, 0.0]}, {type: monitor, at: [-0.4, 0.0]}]}
+    - {type: shelf_unit, at: [-5.35, 3.3], facing: 180, width: 1.0}
+    - {type: stool, at: [-6.6, 4.8], facing: 0}
+    - {type: bin, at: [-7.7, 4.3], facing: 0}
+
+# Solid props that make an open S-shaped route through room 150, from the lab door to the west
+# door. Every gap is at least 1.1 m (the robot needs 0.8 m with padding). [e0, n0, e1, n1].
+# The south props touch each other and both walls, so nothing can reach the back of the room.
+# The last three are cartons stacked along the north wall of the north hall, which the walker
+# steps around.
+# Carton layers are [size_east, size_north, height, offset_east, offset_north] from the bottom.
+props:
+  - {type: machine, rect: [-2.35, -0.40, -1.65, 1.00], height: 1.5, front: [0, -1]}
+  - {type: machine, rect: [-1.85, -2.85, -0.75, -1.55], height: 1.2, front: [0, 1]}
+  - {type: machine, rect: [-0.75, -2.40, 0.0, -1.55], height: 1.1, front: [0, 1]}
+  # Wire-EDM machine (Makino U6 style) with its water tank, on the east wall of room 142 at the
+  # spot marked on the floor plan. The tank is the sample pickup and future dock spot, so keep the
+  # floor in front of it clear.
+  - {type: edm, rect: [6.40, 5.65, 7.70, 7.75], front: [-1, 0]}
+  - {type: cartons, rect: [-3.70, -2.55, -2.76, -1.65],
+     layers: [[0.94, 0.9, 0.5, 0, 0], [0.8, 0.8, 0.45, 0.02, -0.02]]}
+  - {type: cartons, rect: [-2.76, -2.35, -1.85, -1.75],
+     layers: [[0.91, 0.6, 0.45, 0, 0], [0.55, 0.45, 0.35, 0.05, 0], [0.3, 0.25, 0.25, 0, 0.02]]}
+  - {type: cartons, rect: [-3.0, 12.3, -2.2, 12.9],
+     layers: [[0.8, 0.6, 0.45, 0, 0], [0.6, 0.5, 0.4, 0.03, 0.04]]}
+  - {type: cartons, rect: [-2.15, 12.3, -1.25, 12.9],
+     layers: [[0.9, 0.6, 0.5, 0, 0], [0.55, 0.45, 0.35, 0.05, 0], [0.3, 0.25, 0.25, 0, 0.02]]}
+  - {type: cartons, rect: [-0.8, 12.35, -0.2, 12.9],
+     layers: [[0.6, 0.55, 0.4, 0, 0], [0.5, 0.45, 0.35, 0, 0]]}
+  # East of the cartons: a shrink-wrapped crate, a workshop machine and a second crate, all
+  # 0.65-0.7 m deep so the hall keeps 1.7 m clear.
+  - {type: wrapped, rect: [0.30, 12.25, 1.50, 12.90], height: 1.4}
+  - {type: machine, rect: [1.75, 12.20, 3.05, 12.90], height: 1.6, front: [0, -1]}
+  - {type: wrapped, rect: [3.35, 12.25, 4.35, 12.90], height: 1.1}
+
+# A closed lab-model door on a wall face with nothing behind it (a men's restroom). 'at' is the
+# face point in the hall, 'normal' points into the hall, 'sign_offset' is along the face.
+wall_doors:
+  - {at: [-5.1, 0.0], normal: [0, 1], sign_offset: 0.95}
+
+# Wall-mounted electrical boxes with a conduit to the floor. 'at' is the point on the wall face
+# and 'normal' points into the room. They have a solid collision. This one is in the north-west
+# corner of room 150.
+electrical_boxes:
+  - {at: [-2.65, 2.4], normal: [0, -1]}    # north wall of room 150, by the closet's corner
+  - {at: [0.0, -1.0], normal: [-1, 0]}     # lab wall, south of the lab door, by the machines
+
+# Glass-fronted extinguisher cases set into a wall. 'at' is on the wall face. The niche is cut
+# 8.5 cm into the 10 cm wall and the frame stands 8 cm proud. This one is centred between the
+# south wall and the vending machines' south edge, on the south hall's west wall.
+extinguisher_cases:
+  - {at: [-11.6, 0.84], normal: [1, 0]}
+
+# Hallway floor: 1 ft tiles on the diagonal (the other spaces keep the lab's concrete).
+tile_floors: [north_hall, nw_lobby, west_hall, sw_lobby, south_hall, inner_block]
+# The middle block's floor is a rectangle, so its chamfered corners and the notch are tile. These
+# wall outlines are drawn in concrete over it.
+concrete_islands: [outline]
+
+# Gazebo Fuel models (see worlds/props/CREDITS.md), drawn with their meshes and given a box
+# collision. 'at' is the model's origin and 'facing' the heading of its front in degrees (0 east,
+# 90 north). The two vending machines stand against the west wall of the south-west lobby, below
+# the cut corner, backs to the wall. The extinguisher is in that lobby's south-west corner.
+models:
+  - {model: VendingMachine, at: [-11.3, 3.05], facing: 0}
+  - {model: VendingMachine, at: [-11.3, 2.14], facing: 0}
+  - {model: MetalCabinetYellow, at: [0.45, 9.0], facing: 0}
+  - {model: MetalCabinet, at: [0.45, 8.15], facing: 0}
+  - {model: StorageRack, at: [2.61, 9.2], facing: 180}
+  - {model: Fridge, at: [2.7, 8.3], facing: 180}
+  - {model: Picking_Shelves, at: [2.74, 2.45], facing: 180}
+  - {model: MetalCabinet, at: [7.0, 10.15], facing: 270}
+  - {model: MetalCabinet, at: [7.0, 8.7], facing: 270}
+  - {model: 55gal_Drum, at: [7.373, 9.4], facing: 180}
+  - {model: StorageRack, at: [3.49, 8.85], facing: 0}
+  - {model: Fridge, at: [3.4, 4.2], facing: 0}
+  - {model: SquareShelf, at: [3.32, 3.3], facing: 0}
+
+# Set dressing for room 129, the large room with no windows. Drawn only, with no collisions,
+# because the room is sealed. 'at' is the footprint centre [east, north]; 'facing' is the plan
+# heading of an item's front in degrees (0 east, 90 north). The pieces are listed under plain
+# prop names (see worlds/props/CREDITS.md for where each mesh came from).
+fitout:
+  room: lab_129
+  mat: [-4.20, 3.23, -1.10, 5.57]
+  models:
+    # The bed's head (model +y) is turned to the north wall; the end tables flank it.
+    - {model: first_aid_cot, at: [-2.10, 5.14], facing: 0}
+    - {model: task_lamp, at: [-3.47, 6.07], facing: 0}
+    - {model: task_lamp, at: [-0.77, 6.07], facing: 0}
+  items:
+    - {item: storage_unit, at: [-2.45, 2.755], facing: 90, width: 1.7, depth: 0.5, height: 0.9}
+    - {item: table_lamp, at: [-3.05, 2.755], z: 0.9}
+    - {item: table_lamp, at: [-1.85, 2.755], z: 0.9}
+    - {item: storage_unit, at: [-4.795, 5.325], facing: 0, width: 1.2, depth: 0.5, height: 0.85}
+    - {item: tall_storage, at: [-0.205, 5.2], facing: 180, width: 1.0, depth: 0.6, height: 1.95}
+    - {item: support_beam, at: [-0.6, 3.1], height: 1.0}
+    - {item: crt_monitor, at: [-0.6, 3.1], facing: 130, z: 1.0}
+    # Two identical closed white doors face each other across the room, at the same height
+    # along the wall: the bathroom (east wall) and the bedroom entrance (west wall).
+    - {item: door_frame, at: [0.10, 4.0], facing: 180, width: 0.9, height: 2.1}
+    - {item: door_frame, at: [-5.05, 4.0], facing: 0, width: 0.9, height: 2.1}
+  notices:
+    - {art: valley, at: [-2.10, 6.35], normal: [0, -1], width: 1.4, z: [1.45, 2.3]}
+    - {art: bowl, at: [-2.45, 2.5], normal: [0, 1], width: 1.1, z: [1.4, 2.2]}
+    - {art: group, at: [-5.05, 5.325], normal: [1, 0], width: 0.9, z: [1.45, 2.65]}

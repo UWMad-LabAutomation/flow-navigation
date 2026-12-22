@@ -72,8 +72,9 @@ ros2 launch robot_navigation lab_sim.py
 | `planner:=hybrid` | Forward Hybrid A* paths with flat footprint |
 | `layout:=mse_lab_approx` | Default. Walls and floors from [`layouts/mse_lab_approx.yaml`](../robot_simulation/layouts/mse_lab_approx.yaml) around the unchanged lab: loop hallway, room 150, room 142 with a 2 m double door. `layout:=''` restores the fixed hallway below. |
 | `hallway:=false` | Closed lab (with `layout:=''`) |
+| `furnishings:=false` | Leave the sealed middle rooms empty (default adds visual-only lab furniture) |
 | `shadows:=false` | Turn off the default sun shadows to gain GUI frame rate |
-| `people:='x,y,yaw;x,y,yaw'` | Kinematic person bodies. Default `auto` is one past the hallway end, `''` is none. A person inside the rolling-mill room is refused. |
+| `people:='x,y,yaw;x,y,yaw'` | Standing people. Default `auto` is the layout's person walking its loop at 0.6 m/s without stopping (one past the old hallway's end with `layout:=''`), `''` is none. A person or route inside the rolling-mill room is refused. |
 | `camera_batch:=false` | Compare against native Gazebo physics rays; same sampling grid, much slower in the detailed room |
 | [`software_gl:=auto`](#wsl-rendering) | Select graphics automatically. Use `1` for software GL or `0` to clear a shell software flag. |
 

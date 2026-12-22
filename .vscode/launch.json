@@ -37,6 +37,20 @@
             "justMyCode": false
         },
         {
+            "name": "FLOW: Follow robot in Gazebo (third person)",
+            "type": "node-terminal",
+            "request": "launch",
+            "command": "./flow follow",
+            "cwd": "${workspaceFolder}"
+        },
+        {
+            "name": "FLOW: Stop following robot in Gazebo",
+            "type": "node-terminal",
+            "request": "launch",
+            "command": "./flow follow stop",
+            "cwd": "${workspaceFolder}"
+        },
+        {
             "name": "FLOW: Debug active Python test file",
             "type": "debugpy",
             "request": "launch",

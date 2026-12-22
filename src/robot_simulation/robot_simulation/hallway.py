@@ -197,6 +197,23 @@ def _trim_without_doorway(assets, output):
     return path, removed
 
 
+def door_template(robot):
+    """
+    Return the lab door's visuals as (mesh, position) so a layout can reuse them.
+
+    A position of None means the mesh is already placed in lab coordinates.
+    """
+    parts = []
+    for item in robot.find("link[@name='mill_static']").findall('visual'):
+        mesh = item.find('geometry/mesh')
+        if mesh is not None and mesh.get('filename') in _DOOR_PARTS:
+            xyz = np.array([float(v) for v in item.find('origin').get('xyz').split()])
+            parts.append((mesh.get('filename'), xyz if xyz.any() else None))
+    if len(parts) != 3:
+        raise ValueError('Lab door visuals do not match the pinned assets')
+    return parts
+
+
 def add_hallway(robot, assets, output, corridor=True):
     """
     Open the lab door in memory. The imported files stay untouched.

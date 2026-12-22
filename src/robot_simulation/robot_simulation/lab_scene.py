@@ -10,9 +10,14 @@ from pathlib import Path
 import xml.etree.ElementTree as ET
 
 import numpy as np
-from robot_simulation.hallway import add_hallway, FLOOR
-from robot_simulation.layout import add_layout, CEILING, GLASS, load_layout, PANEL
-from robot_simulation.person import check_person, person_model, room_keepout
+from robot_simulation.furnishing import furnishing_model
+from robot_simulation.hallway import add_hallway, door_template, FLOOR
+from robot_simulation.layout import (
+    add_layout, CEILING, furnishings, GLASS, load_layout, PANEL, PILLAR, TRIM,
+)
+from robot_simulation.person import check_person, check_route, person_model, room_keepout
+from robot_simulation.person_walker import build_route, Route
+from robot_simulation.props import carton_model, COLOURS, FUEL, fuel_model, WATER
 from scipy.spatial import ConvexHull
 from scipy.spatial.transform import Rotation
 
@@ -123,15 +128,29 @@ def add_geometry(link, source, pose, assets, name):
     if source.tag != 'visual':
         return
     name = source.get('name')
-    if shape.get('filename') in CEILING_MESHES or name in (CEILING, PANEL, GLASS):
+    if shape.get('filename') in CEILING_MESHES or name in (CEILING, PANEL, GLASS, TRIM):
         # A ceiling would shadow the whole room from the overhead sun.
         ET.SubElement(item, 'cast_shadows').text = 'false'
     if name == GLASS:
-        ET.SubElement(item, 'transparency').text = '0.75'
+        ET.SubElement(item, 'transparency').text = '0.45'
         material = ET.SubElement(item, 'material')
-        ET.SubElement(material, 'ambient').text = '0.6 0.75 0.85 1'
-        ET.SubElement(material, 'diffuse').text = '0.6 0.75 0.85 1'
-        ET.SubElement(material, 'specular').text = '0.9 0.9 0.9 1'
+        ET.SubElement(material, 'ambient').text = '0.35 0.55 0.75 1'
+        ET.SubElement(material, 'diffuse').text = '0.35 0.55 0.75 1'
+        ET.SubElement(material, 'specular').text = '1 1 1 1'
+    elif name == TRIM:
+        material = ET.SubElement(item, 'material')
+        for key in ('ambient', 'diffuse'):
+            ET.SubElement(material, key).text = '0.03 0.03 0.03 1'
+    elif name == PILLAR:
+        material = ET.SubElement(item, 'material')
+        for key in ('ambient', 'diffuse'):
+            ET.SubElement(material, key).text = '0.62 0.6 0.52 1'
+    elif name in COLOURS:
+        if name == WATER:
+            ET.SubElement(item, 'transparency').text = '0.45'
+        material = ET.SubElement(item, 'material')
+        for key in ('ambient', 'diffuse'):
+            ET.SubElement(material, key).text = '%.2f %.2f %.2f 1' % COLOURS[name]
     elif name == PANEL:
         material = ET.SubElement(item, 'material')
         for key, value in (('ambient', '0.9 0.9 0.85 1'), ('diffuse', '0.9 0.9 0.85 1'),
@@ -174,7 +193,8 @@ def _group_hardware(room, parts, grid, origin, layers):
 
 
 def generate_lab(worlds, output, spawn, show_ceiling=False, full_collisions=False,
-                 hallway=False, shadows=True, people=(), layout=None):
+                 hallway=False, shadows=True, people=(), layout=None, walkers=(), furnish=True,
+                 roof=True):
     """Generate a private per-launch world and map without changing imported assets."""
     worlds = Path(worlds).resolve()
     assets = worlds / 'lab_twin'
@@ -188,9 +208,13 @@ def generate_lab(worlds, output, spawn, show_ceiling=False, full_collisions=Fals
     output.mkdir(parents=True, exist_ok=True)
     if layout:
         # The layout supplies everything outside the lab, in place of the fixed hallway.
+        door = door_template(robot.getroot())
         add_hallway(robot.getroot(), assets, output, corridor=False)
-        add_layout(robot.getroot().find("link[@name='mill_static']"), assets, output,
-                   load_layout(worlds, layout), show_ceiling)
+        spec = load_layout(worlds, layout)
+        cartons, models = add_layout(robot.getroot().find("link[@name='mill_static']"), assets,
+                                     output, spec, show_ceiling, door,
+                                     worlds / 'props' / 'hall_tile' / 'hall_tile.png',
+                                     worlds / 'props' if furnish else None, roof)
     elif hallway:
         add_hallway(robot.getroot(), assets, output)
     ET.register_namespace('gz', 'http://gazebosim.org/schema')
@@ -202,6 +226,8 @@ def generate_lab(worlds, output, spawn, show_ceiling=False, full_collisions=Fals
     physics = world.find('physics')
     physics.set('name', '5ms')
     physics.find('max_step_size').text = '0.005'
+    # The sdf default draws Gazebo's ground grid through every floor.
+    ET.SubElement(world.find('scene'), 'grid').text = 'false'
     if shadows:
         # Slightly off-vertical sun so objects throw readable shadows. Lower ambient
         # light keeps them visible. Sensors use physics rays, so this is only for looks.
@@ -211,6 +237,9 @@ def generate_lab(worlds, output, spawn, show_ceiling=False, full_collisions=Fals
         sun.find('cast_shadows').text = 'true'
         sun.find('direction').text = '0.3 0.2 -1'
         sun.find('diffuse').text = '0.9 0.9 0.9 1'
+    # A directional light's position does nothing, but the GUI draws a marker there. Keep
+    # that marker far above the lab instead of among the walls.
+    world.find("light[@name='sun']/pose").text = '0 0 500 0 0 0'
     # The imported floor slab replaces the template plane. Preserve wheel friction.
     ground = world.find("model[@name='ground_plane']")
     surface = ground.find('link/collision/surface')
@@ -273,6 +302,28 @@ def generate_lab(worlds, output, spawn, show_ceiling=False, full_collisions=Fals
     for i, pose in enumerate(people):
         check_person(pose, keepout, grid, origin, RESOLUTION, spawn)
         world.append(person_model(f'person_{i}', pose))
+    if layout and cartons:
+        mesh = worlds / 'props' / 'cardboard_box/meshes/cardboard_box.dae'
+        if not mesh.is_file():
+            raise FileNotFoundError(mesh)
+        world.append(carton_model(cartons, mesh))
+    if layout and models:
+        for name in {m[0] for m in models}:
+            if not (worlds / 'props' / FUEL[name][0]).is_file():
+                raise FileNotFoundError(worlds / 'props' / FUEL[name][0])
+        world.append(fuel_model(models, worlds / 'props'))
+    if layout and furnish and spec.get('furnishings'):
+        # Visual only: the rooms are sealed, so nothing needs to collide with the furniture.
+        world.append(furnishing_model([(*item['world'][:2], item['world'][2], item['parts'])
+                                       for item in furnishings(spec)]))
+    for i, walker in enumerate(walkers, len(people)):
+        route = Route(build_route(walker['points']))
+        check_route(route.loop, keepout, grid, origin, RESOLUTION)
+        route.save(output / f'person_route_{i}.json')
+        x, y, yaw = route.pose_at(walker['start'])
+        world.append(person_model(f'person_{i}', (x, y, yaw), {
+            'route_file': output / f'person_route_{i}.json', 'speed': walker['speed'],
+            'start': walker['start']}))
     (output / 'person_keepout.txt').write_text(' '.join(map(str, keepout)) + '\n')
     x, y, yaw = spawn
     base = world.find("model[@name='flow_base']")

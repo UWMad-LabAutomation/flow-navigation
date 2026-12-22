@@ -55,6 +55,7 @@ for private-model details; without private assets, launches use simplified geome
 | `./flow test [pkg]` | Test existing build and print verbose failures |
 | `./flow debug-build` | Build C++ plugins with debug symbols into `.flow-debug/` |
 | `./flow maze [args]` | Launch repeatable maze with Gazebo and RViz (`seed:=42`) |
+| `./flow follow [x y z \| stop]` | In a second terminal, chase the robot in the open Gazebo window (camera offset in the robot frame, default `-1.25 0 2.8`; runs until Ctrl+C); also in Run and Debug and Run Task |
 | `./flow lab` / `./flow slam` | Launch imported lab with static localization or live mapping |
 
 Active-package tasks target the file open under `src/robot_*`. Rebuild after

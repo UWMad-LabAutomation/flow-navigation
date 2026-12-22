@@ -1,17 +1,20 @@
 # Copyright 2026 Zach Gaier
 # Licensed under the Apache License, Version 2.0.
 
-"""Build a human-sized kinematic collision body and keep it out of the rolling-mill room."""
+"""Build a human-sized collision body, keep it out of the rolling-mill room, and let it walk."""
 
 import math
 import xml.etree.ElementTree as ET
 
 import numpy as np
+from robot_simulation.person_walker import FOOT_CLEARANCE
 
 # Each part is (name, shape, size, centre z, centre y, visual shape, colour). Collisions use
 # only box, sphere and cylinder, the shapes the batched CPU camera can cast against.
 HEIGHT = 1.71
 RADIUS = 0.25
+# Widest point: the arms hang 0.235 m out with a 0.045 m radius.
+HALF_WIDTH = 0.28
 MASS = 70.0
 PARTS = (
     ('leg_left', 'cylinder', (0.075, 0.86), 0.43, 0.10, 'capsule', 'pants'),
@@ -77,14 +80,30 @@ def _shape(parent, kind, size):
             ET.SubElement(shape, 'length').text = str(size[1])
 
 
-def person_model(name, pose):
-    """Return a kinematic SDF model that a later system can move along any path."""
+def check_route(loop, keepout, grid, origin, resolution):
+    """Reject a walking route that enters the room or lets the body touch a wall."""
+    if any(in_keepout(x, y, keepout, HALF_WIDTH) for x, y in loop):
+        raise ValueError('The walking route enters the rolling-mill room, which is off limits')
+    occupied = (np.argwhere(grid == 0)[:, ::-1] + 0.5) * resolution + origin
+    # A cell centre is at most this far from any point of its own cell.
+    reach = HALF_WIDTH + resolution * math.sqrt(.5)
+    for x, y in loop[::2]:
+        if (np.hypot(*(occupied - [x, y]).T) < reach).any():
+            raise ValueError(f'The walking route touches a wall near ({x:.2f}, {y:.2f})')
+
+
+def person_model(name, pose, walk=None):
+    """
+    Return an SDF model for a person, standing or walking.
+
+    The body has no gravity. With walk = {route_file, speed, start} a Gazebo Python system
+    (person_walker) sets its pose from simulation time every step.
+    """
     x, y, yaw = pose
     model = ET.Element('model', name=name)
-    ET.SubElement(model, 'pose').text = f'{x} {y} 0 0 0 {yaw}'
+    ET.SubElement(model, 'pose').text = f'{x} {y} {FOOT_CLEARANCE} 0 0 {yaw}'
     link = ET.SubElement(model, 'link', name='body')
     ET.SubElement(link, 'gravity').text = 'false'
-    ET.SubElement(link, 'kinematic').text = 'true'
     inertial = ET.SubElement(link, 'inertial')
     ET.SubElement(inertial, 'pose').text = '0 0 0.85 0 0 0'
     ET.SubElement(inertial, 'mass').text = str(MASS)
@@ -107,4 +126,10 @@ def person_model(name, pose):
         material = ET.SubElement(item, 'material')
         for key in ('ambient', 'diffuse'):
             ET.SubElement(material, key).text = COLOURS[colour]
+    if walk:
+        plugin = ET.SubElement(model, 'plugin', filename='gz-sim-python-system-loader-system',
+                               name='gz::sim::systems::PythonSystemLoader')
+        ET.SubElement(plugin, 'module_name').text = 'robot_simulation.person_walker'
+        for key in ('route_file', 'speed', 'start'):
+            ET.SubElement(plugin, key).text = str(walk[key])
     return model

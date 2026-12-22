@@ -129,3 +129,11 @@ def test_hallway_opens_the_door_and_turns_four_times():
     for a0, b0, a1, b1 in walls:
         assert not (gap[0] + 1e-6 < a1 and a0 < gap[2] - 1e-6 and
                     gap[1] + 1e-6 < b1 and b0 < gap[3] - 1e-6)
+
+
+@pytest.mark.skipif(not (WORLDS / 'lab_twin' / URDF).exists(), reason='Private lab not imported')
+def test_scene_hides_gazebo_grid(tmp_path):
+    """The lab world turns off Gazebo's default ground grid."""
+    generate_lab(WORLDS, tmp_path, SPAWN)
+    scene = ET.parse(tmp_path / 'lab.sdf').getroot().find('world/scene')
+    assert scene.find('grid').text == 'false'
