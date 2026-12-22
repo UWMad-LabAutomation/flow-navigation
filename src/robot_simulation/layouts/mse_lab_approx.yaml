@@ -242,7 +242,7 @@ props:
   - {type: machine, rect: [-2.35, -0.40, -1.65, 1.00], height: 1.5, front: [0, -1]}
   - {type: machine, rect: [-1.85, -2.85, -0.75, -1.55], height: 1.2, front: [0, 1]}
   - {type: machine, rect: [-0.75, -2.40, 0.0, -1.55], height: 1.1, front: [0, 1]}
-  # Wire-EDM machine (Makino U6 style) with its water tank, on the east wall of room 142 at the
+  # Wire-EDM machine with its water tank, on the east wall of room 142 at the
   # spot marked on the floor plan. The tank is the sample pickup and future dock spot, so keep the
   # floor in front of it clear.
   - {type: edm, rect: [6.40, 5.65, 7.70, 7.75], front: [-1, 0]}

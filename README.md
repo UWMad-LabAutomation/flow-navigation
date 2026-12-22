@@ -78,7 +78,7 @@ editing C++, metadata, or new files. Source `install/setup.bash` before manual
 ros2 launch robot_navigation lab_sim.py
 ```
 
-Opens Gazebo and RViz with the 2-Hi mill room and 1.5 m hallway, initializes
+Opens Gazebo and RViz with the 2-Hi mill room inside the expanded building, initializes
 AMCL, and waits for a **Nav2 Goal**. Defaults include Omni planning, 5 cm grid,
 5 ms (200 Hz) physics, 10 Hz batched CPU camera (`80 × 45` rays), IMU fusion,
 [`software_gl:=auto`](src/robot_navigation/README.md#wsl-rendering) (Mesa D3D12
@@ -87,6 +87,27 @@ docks, and full-body height checks. See
 [lab setup and poses](src/robot_navigation/README.md#rolling-mill-lab),
 [Gazebo test results](Progress_Reports/lab_sim_2026-12-18/README.md), and
 [mill turn notes](Progress_Reports/height_navigation_2026-12-18/README.md).
+
+The lab sits inside an approximate model of the MSE building, drawn from a 2D sketch and
+defined in [`mse_lab_approx.yaml`](src/robot_simulation/layouts/mse_lab_approx.yaml): 2.4 m loop
+hallways with tile floors, chamfered corners and a V notch, windows with black frames, closed doors,
+2 m door frames, a pillar, an open room next to the lab with an S-shaped route, a wire-EDM tank
+(a future dock position), vending machines, an extinguisher case, and visual-only furniture in the
+sealed rooms. The walls and floors reuse the lab's textures, and shadows are on by default. One
+simulated person walks the hallway loop at 0.6 m/s without stopping, keeps out of the mill room, and
+is seen by the camera as a moving obstacle (robot-contact behavior is unverified). It is simulation
+only: dimensions are traced from a sketch, not surveyed. Options:
+
+| Argument | Effect |
+| --- | --- |
+| `ceiling:=false` | Remove every ceiling and light panel |
+| `show_ceiling:=true` | Roof all hallways as well as the middle rooms |
+| `people:=''` / `furnishings:=false` / `shadows:=false` | No person / empty sealed rooms / no shadows |
+| `layout:=''` | The original hallway and lab only |
+
+Third-party meshes are from Gazebo Fuel (CC BY 4.0 or CC0). Their authors and licenses are in
+[`CREDITS.md`](src/robot_simulation/worlds/props/CREDITS.md), and the other textures are drawn by
+scripts in `src/robot_simulation/scripts/`. The private lab-twin assets are never committed.
 
 Run live 2D camera mapping without prior lab knowledge:
 

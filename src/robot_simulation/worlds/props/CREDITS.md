@@ -20,10 +20,10 @@ simulation adds its own box collisions and does not change the meshes.
 | SquareShelf | Wan Yi Seow | Creative Commons Attribution 4.0 International |
 | StorageRack | Wan Yi Seow | Creative Commons Attribution 4.0 International |
 
-## Room 129 set dressing
+## Renamed meshes
 
 Two meshes were renamed to fit the props folder and one image was shrunk; the geometry is
-unchanged. CC BY 4.0 asks for this credit.
+unchanged. CC BY 4.0 requires this credit and a note of changes.
 
 | Folder | Fuel model | Authors (from model.config) | License on Fuel |
 | --- | --- | --- | --- |
@@ -31,7 +31,6 @@ unchanged. CC BY 4.0 asks for this credit.
 | task_lamp | OpenRobotics/LampAndStand | Roselle Carmen | Creative Commons Attribution 4.0 International |
 
 The cot's albedo texture is resized from 4096 to 2048 pixels, its normal and roughness maps are
-not copied, and the mesh's texture path is updated. The wall liner, board floor, mat and framed
-pictures (`wall_liner/`, `plank_deck/`, `floor_mat/`, `framed_notice/`) are original images drawn by
-`scripts/make_prop_textures.py`. The column, television, chests and lamps are built from boxes and
-cylinders in `fitout.py`.
+not copied, and the mesh's texture path is updated. The other textures in `worlds/props/` are
+original images drawn by `scripts/make_prop_textures.py` and `scripts/make_hall_tile.py`, and the
+remaining furniture is built from boxes and cylinders in `robot_simulation/`.

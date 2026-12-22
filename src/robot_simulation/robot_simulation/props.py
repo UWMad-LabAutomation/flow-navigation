@@ -226,7 +226,7 @@ def fuel_model(placed, root):
 
 def add_edm(link, rect, front):
     """
-    Add a wire-EDM machine in the style of a Makino U6, with its water tank and a console.
+    Add a wire-EDM machine, with its water tank and a console.
 
     The rectangle is 2.1 m along the wall (the machine and then the console) and as deep as
     the machine. The tank under the wire head is where the robot will reach samples, so its

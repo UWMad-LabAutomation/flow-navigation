@@ -156,8 +156,10 @@ furnaces, fume hoods, glovebox, mill, lathe, benches) plus Gazebo Fuel models fr
 (vending machines, metal cabinets, storage racks, fridges, drums). Every item has a box collision,
 and a test checks that an 0.8 m robot can still drive through both rooms. The `models:` block
 places Fuel models, which are drawn with their meshes, and `solid_rooms:` makes the furniture in a
-room solid. All third-party meshes are in `worlds/props/` with credit in `CREDITS.md`. They are
-CC BY 4.0 or CC0 according to Fuel, so check the licenses before any release. The two vending
+room solid. All third-party meshes are in `worlds/props/`, with authors and licenses in `CREDITS.md`
+(CC BY 4.0 needs that credit kept; CC0 does not). Every license was checked against Fuel's
+metadata on 2026-12-22. Textures not from Fuel are drawn by the scripts in `scripts/`.
+Some props in sealed rooms also use CC BY 4.0 meshes, credited the same way. The two vending
 machines stand against the west wall of the south-west lobby, below the cut corner. The fire
 extinguisher is in a glass case set into the south hall's west wall (`extinguisher_cases:`), centred
 between the south wall and the machines, with the frame 8 cm proud of the wall. Three stacks of
@@ -308,8 +310,3 @@ gz topic -t /model/flow_base/cmd_vel -m gz.msgs.Twist \
 ```bash
 gz topic -t /model/flow_base/cmd_vel -m gz.msgs.Twist -p 'linear: {y: 0}, angular: {z: 0}'
 ```
-
-Room 129, the large room with no windows, is dressed by the `fitout:` block of the layout: a wall
-liner, board floor, mat, framed pictures, a cot, lamps, chests, a wardrobe and a small television on
-a column. It is drawn only (no collisions), is skipped by `furnishings:=false`, and its meshes are
-credited in `worlds/props/CREDITS.md`. The textures come from `scripts/make_prop_textures.py`.

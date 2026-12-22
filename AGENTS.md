@@ -24,7 +24,15 @@ simulation as hardware validation.
   (1 ms default step). Keep consistent; import private models via scripts.
 - `simulation/robot_simulation/` owns `sensor_configuration.py`,
   `maze_generator.py`, `lab_scene.py` (sets 5 ms / 200 Hz lab physics) and
-  `hallway.py`. `cpu_camera` (`CpuCamera.cc`, `BatchRays.cc`) batches rays on
+  `hallway.py`.
+  The expanded MSE lab is `layouts/mse_lab_approx.yaml` (plan metres, east/north,
+  origin at the lab door, rotated 90° onto the unchanged mill room) built by
+  `layout.py` (walls, chamfers, windows, doors, tile floors, ceilings), `props.py`,
+  `furnishing.py`, `fitout.py` and `person.py`/`person_walker.py` (0.6 m/s person
+  walking the `routes` loop, never inside the mill room). Furniture in sealed rooms
+  is visual only; open rooms use box collisions, kept 0.8 m passable (tests check
+  this). Windows are solid to rays and costmaps. Launch args: `shadows`, `people`,
+  `furnishings`, `ceiling:=false` (no ceilings), `show_ceiling:=true` (roof all). `cpu_camera` (`CpuCamera.cc`, `BatchRays.cc`) batches rays on
   a per-exposure Bullet snapshot when `camera_batch:=true` (lab default; falls
   back permanently to native Gazebo rays on unsupported geometry). Currently
   rebuilds mesh BVHs each exposure and casts in `PreUpdate` (1 physics step
@@ -60,6 +68,7 @@ VS Code, Codex and Claude share `./flow`. Prefer package checks during iteration
 ./flow test                  # or ./flow test robot_navigation
 ./flow debug-build           # isolated C++ symbols under .flow-debug/
 ./flow maze                  # alternatives: ./flow lab, ./flow slam
+./flow follow                # chase camera in a running Gazebo window; `stop` ends it
 ```
 
 `./flow` sources Jazzy. Source `install/setup.bash` for manual ROS commands
@@ -73,6 +82,8 @@ Preserve Twist smoothing → planar limiter → collision monitor → `/cmd_vel`
 0.63 m/s combined cap, acceleration limits and stale-command stops.
 Respect camera blind spots. Never clear missing returns as free space.
 Keep navigation CPU-oriented and preserve forward preference in transit.
+Third-party meshes go in `worlds/props/` only with their Fuel license verified and
+credited in `CREDITS.md`; never commit private lab-twin meshes or generated lab output.
 Keep the 0.54 m square base, folded travel envelope and provisional
 inertias distinct from measured hardware. Never invent hardware values.
 

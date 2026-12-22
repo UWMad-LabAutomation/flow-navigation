@@ -575,3 +575,27 @@ def test_room_129_bed_head_is_on_the_north_wall_between_its_end_tables():
                  and i['at'][0] < room[0] + 1.0)
     assert chest['at'][0] == pytest.approx(room[0] + chest['depth'] / 2 + 0.005, abs=0.01)
     assert 4.62 <= chest['at'][1] - chest['width'] / 2 + 0.2 and chest['at'][1] < 6.03
+
+
+@needs_lab
+def test_show_ceiling_also_roofs_the_chamfer_corners_and_notch(tmp_path):
+    """The block's rectangle is roofed too, so no triangle of the corners is left open."""
+    generate_lab(WORLDS, tmp_path, SPAWN, layout='mse_lab_approx', show_ceiling=True)
+    spec = load_layout(WORLDS, 'mse_lab_approx')
+    names = list(spec['spaces'])
+    x0, y0, x1, y1 = to_world(spec['spaces']['inner_block'])
+    mesh = (tmp_path / f"ceiling_{names.index('inner_block') + 1}.obj").read_text()
+    points = [tuple(float(v) for v in line.split()[1:3])
+              for line in mesh.splitlines() if line.startswith('v ')]
+    assert {round(p[0], 3) for p in points} == {round(min(x0, x1), 3), round(max(x0, x1), 3)}
+    assert {round(p[1], 3) for p in points} == {round(min(y0, y1), 3), round(max(y0, y1), 3)}
+
+
+@needs_lab
+def test_show_ceiling_roofs_the_lobby_corner_cuts(tmp_path):
+    """Each cut lobby corner has floor outside the space rectangles, so it gets a roof."""
+    generate_lab(WORLDS, tmp_path, SPAWN, layout='mse_lab_approx', show_ceiling=True)
+    spec = load_layout(WORLDS, 'mse_lab_approx')
+    first = len(spec['spaces']) + 1
+    for index in range(len(spec['corner_cuts'])):
+        assert (tmp_path / f'ceiling_{first + index}.obj').is_file()

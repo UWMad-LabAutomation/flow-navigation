@@ -371,7 +371,10 @@ def offset_polygon(points, distance):
     return np.array(grown)
 
 
-def add_ceiling(link, assets, output, polygon, count, grow=0.0):
+CORNER_LIFT = 0.002
+
+
+def add_ceiling(link, assets, output, polygon, count, grow=0.0, lift=0.0):
     """
     Add a visual-only ceiling slab over a world polygon, optionally overhanging the walls.
 
@@ -381,7 +384,7 @@ def add_ceiling(link, assets, output, polygon, count, grow=0.0):
     polygon = offset_polygon(polygon, grow) if grow else np.asarray(polygon, float)
     n = len(polygon)
     lines = ['mtllib ceiling.mtl', 'usemtl ceiling', 'vn 0 0 1', 'vn 0 0 -1']
-    for z in (CEILING_Z, CEILING_Z + CEILING_THICKNESS):
+    for z in (CEILING_Z + lift, CEILING_Z + lift + CEILING_THICKNESS):
         for x, y in polygon:
             lines.append(f'v {x:.5f} {y:.5f} {z}')
             lines.append(f'vt {x / CEILING_TILE:.5f} {y / CEILING_TILE:.5f}')
@@ -429,12 +432,19 @@ def add_ceilings(link, assets, output, spec, everywhere):
     if not everywhere:
         return
     for count, (name, rectangle) in enumerate(spec['spaces'].items(), 1):
-        if name == 'inner_block':
-            continue
         x0, y0, x1, y1 = to_world(rectangle)
-        add_ceiling(link, assets, output, [(x0, y0), (x1, y0), (x1, y1), (x0, y1)], count)
-        for east, north in hall_lights(rectangle):
-            add_panel(link, east, north)
+        # The block's rectangle also roofs its chamfer corners and notch, which the outline
+        # ceiling leaves open. It sits 2 mm higher so it does not fight the room ceilings.
+        lift = CORNER_LIFT if name == 'inner_block' else 0.0
+        add_ceiling(link, assets, output, [(x0, y0), (x1, y0), (x1, y1), (x0, y1)], count,
+                    lift=lift)
+        if name != 'inner_block':
+            for east, north in hall_lights(rectangle):
+                add_panel(link, east, north)
+    # The lobbies' cut corners are floor outside every space rectangle, so roof them too.
+    first = len(spec['spaces']) + 1
+    for count, cut in enumerate(spec.get('corner_cuts', []), first):
+        add_ceiling(link, assets, output, cut_polygon(spec, cut), count)
 
 
 def solid_furnishings(spec):
@@ -622,8 +632,8 @@ def tile_uv(point, normal):
     return point[0] / TILE_PERIOD, point[1] / TILE_PERIOD
 
 
-def add_cut_floor(link, assets, output, spec, cut, tiled=False):
-    """Floor only the free side of a chamfered corner, so none shows outside its diagonal."""
+def cut_polygon(spec, cut):
+    """Return the world polygon of the free side of a chamfered corner."""
     e0, n0, e1, n1 = cut['square']
     a, b = (np.array(p, float) for p in cut['line'])
     corners = [(e0, n0), (e1, n0), (e1, n1), (e0, n1)]
@@ -650,9 +660,14 @@ def add_cut_floor(link, assets, output, spec, cut, tiled=False):
         if (sp >= 0) != (sq >= 0):
             t = sp / (sp - sq)
             polygon.append(np.array(p, float) + t * (np.array(q, float) - np.array(p, float)))
-    world = [point_world(p) for p in polygon]
+    return [point_world(p) for p in polygon]
+
+
+def add_cut_floor(link, assets, output, spec, cut, tiled=False):
+    """Floor only the free side of a chamfered corner, so none shows outside its diagonal."""
     material, uv, z = ('hall_tile', tile_uv, TILE_TOP) if tiled else ('floor', floor_uv, 0)
-    add_floor_polygon(link, assets, output, world, material, uv, z, 'floor_cut')
+    add_floor_polygon(link, assets, output, cut_polygon(spec, cut), material, uv, z,
+                      'floor_cut')
 
 
 def add_floor_polygon(link, assets, output, world, material, uv, z, prefix):
