@@ -65,3 +65,9 @@ rosbag2_*/
 /src/robot_description/urdf/lab_twin/
 /Progress_Reports/lab_twin_2026-12-18/*.png
 /src/robot_simulation/worlds/lab_twin/
+
+# Local-only review notes
+Code_Current_State_and_i2rt_review.txt
+
+# Local-only org rundown
+UWMad_LabAutomation_repo_rundown.txt
