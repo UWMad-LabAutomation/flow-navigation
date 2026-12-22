@@ -94,10 +94,12 @@ def walkers(spec):
     return result
 
 
-def furnishings(spec):
+def furnishings(spec, solid_only=False):
     """Return placed furniture: room, world (x, y, yaw), primitives and plan footprint corners."""
     placed = []
     for room, items in spec.get('furnishings', {}).items():
+        if solid_only and room not in spec.get('solid_rooms', []):
+            continue
         for item in items:
             parts = make_item(item)
             theta = math.radians(item['facing'] - 90)
@@ -450,9 +452,7 @@ def add_ceilings(link, assets, output, spec, everywhere):
 def solid_furnishings(spec):
     """Return (x, y, z, size_x, size_y, size_z, yaw) boxes for furniture in the open rooms."""
     boxes = []
-    for placed in furnishings(spec):
-        if placed['room'] not in spec.get('solid_rooms', []):
-            continue
+    for placed in furnishings(spec, solid_only=True):
         x, y, yaw = placed['world']
         x0, y0, x1, y1 = footprint(placed['parts'])
         height = top_of(placed['parts'])

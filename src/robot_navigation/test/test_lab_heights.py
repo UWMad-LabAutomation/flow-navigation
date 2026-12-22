@@ -10,13 +10,38 @@ import xml.etree.ElementTree as ET
 import numpy as np
 import pytest
 from robot_navigation.lab_heights import check_bounds, configure, wait_recovery
+from robot_navigation.rail_clearance import RailClearance
 from robot_simulation.lab_scene import BANDS, generate_lab, URDF
+from robot_simulation.layout import point_world
 import yaml
 
 
 NAV = Path(__file__).resolve().parents[1]
 TRAVEL = NAV.parent / 'robot_description/urdf/lab_twin/travel.xacro'
 WORLDS = NAV.parent / 'robot_simulation/worlds'
+
+
+@pytest.mark.skipif(not TRAVEL.exists() or not (WORLDS / 'lab_twin' / URDF).exists(),
+                    reason='Private lab or robot not imported')
+def test_layout_height_checks_follow_diagonals_and_floor_edges(tmp_path):
+    """Spawn and rail checks agree on both sides of diagonal walls and outside the plan."""
+    spawn = (-12.15, -10.32, 0.)
+    _, origin = generate_lab(WORLDS, tmp_path, spawn, layout='mse_lab_approx')
+
+    def prepare(pose):
+        params = yaml.safe_load((NAV / 'config/nav2_flow_params.yaml').read_text())
+        return configure(params, TRAVEL, tmp_path, origin, pose)
+
+    clearance = RailClearance(prepare(spawn)['height_file'])
+    with pytest.raises(ValueError, match='outside the map'):
+        prepare((100., 100., 0.))
+    for pose in (spawn, (-4.25, -10.32, 0.), (-12.35, -5.12, 0.)):
+        assert clearance.rail_sweep_blocked(*pose) is None
+    for pose in ((0., -10., 0.), (*point_world((-7.45, 9.75)), .5),
+                 (*point_world((-3.25, 9.925)), .1)):
+        with pytest.raises(ValueError, match='overlaps'):
+            prepare(pose)
+        assert clearance.blocked(*pose, 0.) is not None
 
 
 def test_lab_recovery(tmp_path):
@@ -54,7 +79,8 @@ def test_mill_turn(tmp_path):
     assert monitor['Elevator']['sources_names'] == ['middle', 'upper']
     assert monitor['rail_points']['min_height'] == pytest.approx(1.156, abs=1e-5)
     lines = iter((tmp_path / 'height_map.txt').read_text().splitlines())
-    header = next(lines).split()
+    version, *header = next(lines).split()
+    assert version == 'v2'
     assert float(header[5]) == pytest.approx(-.75) and float(header[6]) == pytest.approx(.25)
     for _ in range(int(header[4])):
         name, x, y, w, h, z0, z1, moving, size = next(lines).split()
@@ -62,7 +88,7 @@ def test_mill_turn(tmp_path):
         center, half = np.array([x, y], float), np.array([w, h], float)
         items = [next(lines).split() for i in range(int(size))]
         labels = [item[0] for item in items]
-        boxes = np.array([item[1:5] for item in items], float)
+        boxes = np.array([item[1:] for item in items], float)
         zs = np.array([item[5:7] for item in items], float)
         # Candidates must cover every height the component can reach.
         assert (zs[:, 0] <= float(z1) + (.25 if int(moving) else 0)).all()

@@ -87,8 +87,8 @@ windows:
 pillars:
   - {center: [-10.2, 11.0], diameter: 0.5}
 
-# Ceiling light panels [east, north], one per middle room. The middle rooms are roofed by
-# default. show_ceiling:=true roofs everything.
+# Ceiling light panels [east, north], one per middle room with ceiling:=true.
+# Also set show_ceiling:=true to roof everything.
 lights:
   - [-6.8, 8.4]
   - [-4.2, 8.0]
@@ -177,7 +177,8 @@ furnishings:
   vestibule_142:
     - {type: fume_hood, width: 1.5, at: [0.68, 6.9], facing: 0}
     - {type: box_furnace, at: [0.605, 5.45], facing: 0}
-    - {type: bench, length: 2.0, at: [0.605, 3.8], facing: 0, on: [{type: tube_furnace, at: [-0.3, 0.0]}, {type: ball_mill, at: [0.65, 0.0]}]}
+    - {type: bench, length: 2.0, at: [0.605, 3.8], facing: 0,
+       'on': [{type: tube_furnace, at: [-0.38, 0.0]}, {type: ball_mill, at: [0.73, 0.0]}]}
     - {type: gas_cylinder, color: green, at: [0.34, 2.25], facing: 0}
     - {type: gas_cylinder, color: blue, at: [0.34, 2.5], facing: 0}
     - {type: utm, at: [2.665, 3.513], facing: 180}
@@ -187,10 +188,12 @@ furnishings:
     - {type: utm, at: [7.365, 4.763], facing: 180}
     - {type: milling_machine, at: [7.37, 3.493], facing: 180}
     - {type: lathe, at: [7.47, 2.5], facing: 180}
-    - {type: bench, length: 2.0, at: [4.6, 2.355], facing: 90, on: [{type: polisher, at: [-0.55, 0.0]}, {type: polisher, at: [0.1, 0.0]}, {type: microscope, at: [0.7, 0.05]}]}
+    - {type: bench, length: 2.0, at: [4.6, 2.355], facing: 90,
+       'on': [{type: polisher, at: [-0.55, 0.0]}, {type: polisher, at: [0.1, 0.0]}, {type: microscope, at: [0.7, 0.05]}]}
     - {type: tool_chest, at: [5.95, 2.205], facing: 90}
     - {type: drill_press, at: [6.58, 2.14], facing: 90}
-    - {type: bench, length: 1.8, at: [4.94, 6.05], facing: 180, on: [{type: microscope, at: [-0.5, 0.0]}, {type: hardness_tester, at: [0.4, 0.0]}, {type: monitor, at: [-0.1, -0.05]}]}
+    - {type: bench, length: 1.8, at: [4.94, 6.05], facing: 180,
+       'on': [{type: microscope, at: [-0.5, 0.0]}, {type: hardness_tester, at: [0.4, 0.0]}, {type: monitor, at: [-0.1, -0.05]}]}
   room_150_back:   # Visual only, behind the props where the robot cannot go.
     - {type: milling_machine, at: [-3.23, -3.2], facing: 90}
     - {type: drill_press, at: [-2.5, -3.2], facing: 90}

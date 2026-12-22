@@ -103,8 +103,7 @@ and extracts rolling-mill assets under Git-ignored `worlds/lab_twin/`. Keep
 assets, generated files and installed copies local. Later launches work offline.
 
 The [converter](robot_simulation/lab_scene.py) fixes the 2-Hi machine and room
-joints at zero. It preserves the floor and wheel friction. Use
-`show_ceiling:=true` for ceiling and downlight visuals. The 5 cm grid projects
+joints at zero. It preserves the floor and wheel friction. The 5 cm grid projects
 above-floor obstacles reaching below 1.75 m. All 1,570 original collision shapes
 contribute. Grouping small fittings over occupied cells reduces CPU work but
 may change individual camera hits. `full_collisions:=true` keeps separate shapes.
@@ -112,18 +111,22 @@ Hallway and layout walls and floors reuse the lab's cmu and concrete textures at
 [`layout.py`](robot_simulation/layout.py) builds them from a plan in metres (east, north, origin
 at the lab door) and rotates it so plan west is lab south. The lab, its docks and rail heights
 stay where they are. Gaps between spaces become 0.1 m walls, and `openings` cut doors.
-The middle rooms use explicit wall lines (chamfers, a V notch, partitions) with glass windows,
-a pillar, and a ceiling with light panels, all by default. `show_ceiling:=true` roofs every
-space, and `ceiling:=false` removes every ceiling and light panel (including the lab's). Glass is solid to the sensors. The four middle-room doors reuse the lab's door model, closed,
+The middle rooms use explicit wall lines (chamfers, a V notch, partitions) with glass windows
+and a pillar. By default, the ceiling follows the outline of the five central rooms, with a
+light panel in each. Use `ceiling:=false` for no ceilings or `show_ceiling:=true` for the full building.
+Glass is solid to the sensors. The four middle-room doors reuse the lab's door model, closed,
 on the chamfered walls. Loop hallways are 2.4 m wide, openings have 2.14 m lintels, and
 `corner_cuts` chamfer the lobby corners: the diagonal is mitred into the wall faces it meets, and only
-its free triangle is floored. The launch views show plan north up.
+its free triangle is drawn. The expanded layout has a single friction surface at z = 0 across
+the lab, rooms and thresholds. The map and height checks exclude gaps outside the plan.
+Height checks retain each diagonal wall's yaw. The launch views show plan north up.
 [`person.py`](robot_simulation/person.py) builds a 1.71 m, 70 kg person from cylinders, a box
 and a sphere (the batched camera has no capsule support), refuses poses in the rolling-mill room,
 and `person_keepout.txt` in the launch directory gives that rectangle. In the layout the person walks the closed `routes` loop at 0.6 m/s, never stopping.
 [`person_walker.py`](robot_simulation/person_walker.py) is a Gazebo Python system that sets its
 pose from simulation time, so the walk is the same at any real-time factor. The route keeps to
 the right of each hallway about 10 cm from the walls and is checked against the map at launch.
+Robot spawns must stay at least 1 m from the full route. `people:=none` disables it.
 Set `FLOW_WALKER_LOG=/path/file` to record its poses. Robot-person contact is not yet verified.
 The generated lab uses a 5 ms physics step (200 Hz), an integer multiple of
 the IMU, EKF and wheel-odometry rates. The source world and maze retain 1 ms.
@@ -133,8 +136,9 @@ See [navigation goals](../robot_navigation/README.md#rolling-mill-lab).
 The five sealed middle rooms hold visual-only materials-lab furniture (benches, polishers,
 furnaces, a universal testing machine, fume hoods, a glovebox, shelving). The primitives are in
 [`furnishing.py`](robot_simulation/furnishing.py) and the placements are the `furnishings:` block of
-the layout YAML, keyed by the `rooms:` bounds. Nothing has collisions, because the rooms are sealed
-and the glass is solid to the sensors. `furnishings:=false` leaves the rooms empty.
+the layout YAML, keyed by the `rooms:` bounds. `furnishings:=false` hides visual-only furnishings.
+In `solid_rooms`, furniture stays visible and its collision box includes equipment on the bench.
+Quote the YAML key `'on'` for these placements so PyYAML reads it as a string.
 
 Room 150, beside the lab, holds solid props ([`props.py`](robot_simulation/props.py)): three
 gray machines and two stacks of cartons, each with a matching box collision, so they appear in the

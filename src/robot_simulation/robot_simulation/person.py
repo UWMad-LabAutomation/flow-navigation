@@ -15,6 +15,7 @@ HEIGHT = 1.71
 RADIUS = 0.25
 # Widest point: the arms hang 0.235 m out with a 0.045 m radius.
 HALF_WIDTH = 0.28
+SPAWN_CLEARANCE = 1.0
 MASS = 70.0
 PARTS = (
     ('leg_left', 'cylinder', (0.075, 0.86), 0.43, 0.10, 'capsule', 'pants'),
@@ -64,8 +65,22 @@ def check_person(pose, keepout, grid, origin, resolution, robot=None):
         raise ValueError(f'Person at {pose} lies outside the map')
     if (np.hypot(*(cells - [x, y]).T) < RADIUS + resolution * math.sqrt(.5)).any():
         raise ValueError(f'Person at {pose} overlaps an occupied map cell')
-    if robot is not None and math.hypot(x - robot[0], y - robot[1]) < 1.0:
+    if robot is not None and math.hypot(x - robot[0], y - robot[1]) < SPAWN_CLEARANCE:
         raise ValueError(f'Person at {pose} is within 1 m of the robot spawn')
+
+
+def check_walker_spawn(loop, spawn):
+    """Apply the standing-person spawn clearance to every segment of the closed walk."""
+    # Match the coordinates saved by Route.save, including the last leg back to the start.
+    points = np.round(np.asarray(loop, dtype=float), 4)
+    steps = np.roll(points, -1, axis=0) - points
+    delta = spawn[:2] - points
+    squared = (steps * steps).sum(axis=1)
+    t = np.divide((delta * steps).sum(axis=1), squared,
+                  out=np.zeros_like(squared), where=squared > 0)
+    nearest = delta - steps * np.clip(t, 0., 1.)[:, None]
+    if (np.linalg.norm(nearest, axis=1) < SPAWN_CLEARANCE).any():
+        raise ValueError("Can not spawn in person's path")
 
 
 def _shape(parent, kind, size):

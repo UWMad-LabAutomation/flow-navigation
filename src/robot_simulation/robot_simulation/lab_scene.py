@@ -11,11 +11,13 @@ import xml.etree.ElementTree as ET
 
 import numpy as np
 from robot_simulation.furnishing import furnishing_model
-from robot_simulation.hallway import add_hallway, door_template, FLOOR
+from robot_simulation.hallway import add_hallway, door_template, FLOOR, WALL
 from robot_simulation.layout import (
     add_layout, CEILING, furnishings, GLASS, load_layout, PANEL, PILLAR, TRIM,
 )
-from robot_simulation.person import check_person, check_route, person_model, room_keepout
+from robot_simulation.person import (
+    check_person, check_route, check_walker_spawn, person_model, room_keepout,
+)
 from robot_simulation.person_walker import build_route, Route
 from robot_simulation.props import carton_model, COLOURS, FUEL, fuel_model, WATER
 from scipy.spatial import ConvexHull
@@ -79,6 +81,23 @@ def collision_vertices(shape, assets):
     ring = np.column_stack((np.cos(angles), np.sin(angles))) * radius / math.cos(math.pi / 24)
     half = float(shape.get('length')) / 2
     return np.vstack([np.column_stack((ring, np.full(24, z))) for z in (-half, half)])
+
+
+def _floor_gaps(slabs):
+    """Split the space outside the union of the floor rectangles into forbidden boxes."""
+    rectangles = [(v[:, :2].min(0), v[:, :2].max(0)) for v in slabs]
+    xs = sorted({round(p[0], 8) for pair in rectangles for p in pair})
+    bottom = min(a[1] for a, _ in rectangles)
+    top = max(b[1] for _, b in rectangles)
+    for x0, x1 in zip(xs, xs[1:]):
+        # Sweep the covered Y intervals in a strip between consecutive floor edges.
+        x = (x0 + x1) / 2
+        covered = sorted((a[1], b[1]) for a, b in rectangles if a[0] < x < b[0])
+        y = bottom
+        for y0, y1 in [*covered, (top, top)]:
+            if y0 > y + 1e-8:
+                yield np.array([x0, y, 0.]), np.array([x1, y0, HEIGHT])
+            y = max(y, y1)
 
 
 def occupancy(solids, floor):
@@ -186,7 +205,7 @@ def _group_hardware(room, parts, grid, origin, layers):
             room.remove(item)
         box = ET.SubElement(room, 'collision', name=f'hardware_group_{index}')
         ET.SubElement(box, 'pose').text = ' '.join(map(str, (low + high) / 2)) + ' 0 0 0'
-        grouped.append((box.get('name'), low, high))
+        grouped.append((box.get('name'), low, high, 0.))
         shape = ET.SubElement(ET.SubElement(box, 'geometry'), 'box')
         ET.SubElement(shape, 'size').text = ' '.join(map(str, high - low))
     return grouped
@@ -250,6 +269,7 @@ def generate_lab(worlds, output, spawn, show_ceiling=False, full_collisions=Fals
     floor = None
     parts = []
     extension = []
+    oriented = {}
     for link in robot.findall('link'):
         frame = transforms[link.get('name')]
         for kind in ('visual', 'collision'):
@@ -260,6 +280,11 @@ def generate_lab(worlds, output, spawn, show_ceiling=False, full_collisions=Fals
                     continue
                 pose = frame @ transform(source)
                 name = f"{link.get('name')}_{kind}_{i}"
+                if layout and kind == 'collision' and source.get('name') == FLOOR:
+                    # Keep the plan rectangles for navigation. Physics gets a single slab.
+                    extension.append(collision_vertices(shape, assets) @ pose[:3, :3].T
+                                     + pose[:3, 3])
+                    continue
                 add_geometry(room, source, pose, assets, name)
                 if kind == 'collision':
                     vertices = collision_vertices(shape, assets) @ pose[:3, :3].T + pose[:3, 3]
@@ -267,37 +292,56 @@ def generate_lab(worlds, output, spawn, show_ceiling=False, full_collisions=Fals
                         if abs(vertices[:, 2].max()) > 1e-6:
                             raise ValueError('Expected lab floor at z=0')
                         floor = vertices
+                        floor_collision = room[-1]
                         room[-1].append(surface)
                     elif source.get('name') == FLOOR:
                         room[-1].append(surface)
                         extension.append(vertices)
                     else:
                         parts.append((link.get('name'), room[-1], vertices))
+                        if (source.get('name') == WALL and shape.tag == 'box'
+                                and abs(pose[0, 0] * pose[0, 1]) > 1e-5):
+                            # Generated wall boxes rotate only about Z. Preserve their local
+                            # dimensions and world centre for the exact height checks.
+                            center, half = pose[:3, 3], vector(shape.get('size')) / 2
+                            oriented[name] = (center - half, center + half,
+                                              math.atan2(pose[1, 0], pose[0, 0]))
     if floor is None:
         raise ValueError('Missing lab floor')
     floor_room = floor
     floor = np.vstack([floor, *extension])
-    grid, origin = occupancy((xyz for _, _, xyz in parts), floor)
+    low, high = floor.min(0), floor.max(0)
+    solids = [xyz for _, _, xyz in parts]
+    bounds = []
+    if layout:
+        # Continuous wheel contact across thresholds, with the original friction and z=0.
+        # Keep the separate textured floor visuals and exclude exterior voids from Nav2.
+        floor_collision.find('pose').text = ' '.join(map(str, (low + high) / 2)) + ' 0 0 0 1'
+        floor_collision.find('geometry/box/size').text = ' '.join(map(str, high - low))
+        for lo, hi in _floor_gaps([floor_room, *extension]):
+            bounds.append(('outside_floor', lo, hi, 0.))
+            solids.append(np.where(CORNERS > 0, hi, lo))
+    grid, origin = occupancy(solids, floor)
     # Keep the complete /map for localization. Bits identify occupied height bands.
     layers = np.zeros_like(grid)
     for bit, bottom, top in BANDS:
-        band, _ = occupancy((v for _, _, v in parts
+        band, _ = occupancy((v for v in solids
                              if v[:, 2].max() >= bottom and v[:, 2].min() <= top), floor)
         layers[band == 0] |= bit
-    bounds = []
     if not full_collisions:
-        bounds = _group_hardware(room, parts, grid, origin, layers)
+        bounds.extend(_group_hardware(room, parts, grid, origin, layers))
     # Match the exported SDF, including any consolidated hardware boxes.
     retained = set(room.findall('collision'))
-    bounds.extend((item.get('name'), v.min(0), v.max(0))
-                  for _, item, v in parts if item in retained)
+    for _, item, v in parts:
+        if item in retained:
+            name = item.get('name')
+            bounds.append((name, *oriented.get(name, (v.min(0), v.max(0), 0.))))
     # Preserve the floor perimeter independently of the rasterized wall cells.
-    low, high = floor.min(0), floor.max(0)
     for axis in (0, 1):
         for side in (low[axis], high[axis]):
             lo, hi = low.copy(), high.copy()
             lo[axis], hi[axis], hi[2] = side - .0001, side + .0001, HEIGHT
-            bounds.append(('floor_edge', lo, hi))
+            bounds.append(('floor_edge', lo, hi, 0.))
     keepout = room_keepout(floor_room)
     for i, pose in enumerate(people):
         check_person(pose, keepout, grid, origin, RESOLUTION, spawn)
@@ -312,13 +356,15 @@ def generate_lab(worlds, output, spawn, show_ceiling=False, full_collisions=Fals
             if not (worlds / 'props' / FUEL[name][0]).is_file():
                 raise FileNotFoundError(worlds / 'props' / FUEL[name][0])
         world.append(fuel_model(models, worlds / 'props'))
-    if layout and furnish and spec.get('furnishings'):
-        # Visual only: the rooms are sealed, so nothing needs to collide with the furniture.
+    # Furniture in the open rooms always has collisions, so always draw it.
+    placed = furnishings(spec, solid_only=not furnish) if layout else []
+    if placed:
         world.append(furnishing_model([(*item['world'][:2], item['world'][2], item['parts'])
-                                       for item in furnishings(spec)]))
+                                       for item in placed]))
     for i, walker in enumerate(walkers, len(people)):
         route = Route(build_route(walker['points']))
         check_route(route.loop, keepout, grid, origin, RESOLUTION)
+        check_walker_spawn(route.loop, spawn)
         route.save(output / f'person_route_{i}.json')
         x, y, yaw = route.pose_at(walker['start'])
         world.append(person_model(f'person_{i}', (x, y, yaw), {
@@ -331,9 +377,9 @@ def generate_lab(worlds, output, spawn, show_ceiling=False, full_collisions=Fals
     base.find('pose').text = f'{x} {y} {z} 0 0 {yaw}'
     np.save(output / 'bands.npy', layers)
     with (output / 'lab_bounds.txt').open('w') as stream:
-        for name, lo, hi in bounds:
+        for name, lo, hi, yaw in bounds:
             if hi[2] > 0 and lo[2] <= HEIGHT:
-                print(name, *lo, *hi, file=stream)
+                print(name, *lo, *hi, yaw, file=stream)
     tree.write(output / 'lab.sdf', encoding='utf-8', xml_declaration=True)
     header = f'P5\n{grid.shape[1]} {grid.shape[0]}\n255\n'.encode()
     (output / 'lab.pgm').write_bytes(header + grid[::-1].tobytes())

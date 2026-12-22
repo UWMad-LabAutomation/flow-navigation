@@ -60,22 +60,33 @@ Complete the [private asset import](../robot_simulation/README.md#rolling-mill-r
 before the [lab launch](launch/lab_sim.py).
 
 ```bash
-ros2 launch robot_navigation lab_sim.py
+./flow lab
 ```
+
+Run `./flow lab --show-args` for all defaults. Append overrides to `./flow lab` or
+`ros2 launch robot_navigation lab_sim.py`.
 
 | Lab option | Effect |
 |---|---|
-| Defaults | Hallway, detailed LinearBot, generated map, Omni, height layers, rail and docks |
+| Defaults | Expanded lab with one walker and ceilings over the five central rooms. With the detailed robot, the generated map enables Omni, three height bands, rail control and docks |
+| `ceiling:=false` | Remove all ceilings and light panels |
+| `show_ceiling:=true` | Extend the roof to the entire building |
+| `spawn_x:=-2.6 spawn_y:=0.9 spawn_yaw:=-1.5708` | Set the initial pose in metres and radians. These values reproduce the default to four decimal places |
+| `robot_model:=auto` | Select the detailed model when available. Use `lab_twin` to require it or `simple` for flat navigation |
 | `layers:=false` | Generated map with flat footprint |
 | `slam:=true` | Start mapping camera scans with slam_toolbox |
 | `map:=$HOME/robot_ws/maps/lab.yaml` | Load an existing camera map and initialize AMCL at the mapping spawn |
 | `planner:=hybrid` | Forward Hybrid A* paths with flat footprint |
-| `layout:=mse_lab_approx` | Default. Walls and floors from [`layouts/mse_lab_approx.yaml`](../robot_simulation/layouts/mse_lab_approx.yaml) around the unchanged lab: loop hallway, room 150, room 142 with a 2 m double door. `layout:=''` restores the fixed hallway below. |
-| `hallway:=false` | Closed lab (with `layout:=''`) |
-| `furnishings:=false` | Leave the sealed middle rooms empty (default adds visual-only lab furniture) |
+| `layout:=mse_lab_approx` | Default. The [floor plan](../robot_simulation/layouts/mse_lab_approx.yaml) adds the loop hallway, room 150 and room 142 with a 2 m double door. `layout:=none` restores the original fixed hallway. |
+| `hallway:=false` | Close the lab and omit the surrounding layout, overriding `layout` |
+| `furnishings:=false` | Hide visual-only furnishings. Equipment in drivable rooms stays visible and solid |
 | `shadows:=false` | Turn off the default sun shadows to gain GUI frame rate |
-| `people:='x,y,yaw;x,y,yaw'` | Standing people. Default `auto` is the layout's person walking its loop at 0.6 m/s without stopping (one past the old hallway's end with `layout:=''`), `''` is none. A person or route inside the rolling-mill room is refused. |
+| `people:='x,y,yaw;x,y,yaw'` | Standing people. Default `auto` walks the loop at 0.6 m/s, or places one person past the original hallway with `layout:=none`. Use `people:=none` to disable people. The rolling-mill room is off limits to people. |
 | `camera_batch:=false` | Compare against native Gazebo physics rays; same sampling grid, much slower in the detailed room |
+| `camera_fps:=10` | Set depth camera frames per simulated second |
+| `use_imu:=false` | Use wheel odometry alone |
+| `gui:=false` / `use_rviz:=false` | Disable the Gazebo window or RViz independently |
+| `full_collisions:=true` | Keep individual collision shapes for small fittings |
 | [`software_gl:=auto`](#wsl-rendering) | Select graphics automatically. Use `1` for software GL or `0` to clear a shell software flag. |
 
 Only static lab Omni with the imported model and height layers enables rail
@@ -95,6 +106,9 @@ checks](../../Progress_Reports/lab_motion_2026-12-21/README.md).
 Generated lab map and world coordinates coincide. Spawn is (−2.6, 0.9) m,
 yaw −π/2 toward the door. The launch checks start clearance and initializes
 AMCL. Wait for both RViz indicators to activate. No goal is sent automatically.
+Choose a spawn at least 1 m from every standing person and every point of the walking
+route. A closer spawn on the route raises `Can not spawn in person's path` before Gazebo starts.
+The route remains available for navigation after launch.
 
 For the [recorded goals](../../Progress_Reports/lab_sim_2026-12-18/README.md),
 add `hallway:=false spawn_x:=-0.75 spawn_y:=-0.85 spawn_yaw:=1.5708`.
@@ -191,10 +205,22 @@ ros2 service call /robot_mode/handoff robot_rail_interfaces/srv/Handoff \
   errors can prevent or stop travel. Collision-monitor bands follow the rail
   and arms. Failed updates block motion.
 - [Dock configuration](config/lab_docks.yaml) includes `mill_center`,
-  `drive_end` and placeholder `dock1`. Poses are unmeasured for feeding.
-  `rail_range: [low, high]` can restrict the required clearance interval.
+  `drive_end`, the feed table placeholder `dock1`, the mill wheel `dock2`
+  and Mill 3 `dock3`. Relaunch the lab after editing this file so both managers
+  reload it. `rail_range: [low, high]` can restrict the required clearance interval.
 
-Use `.nan` to select the dock’s configured height. A numeric override
+With `./flow lab` running and Nav2 ready, use VS Code Run and Debug or Run Task,
+or run the corresponding command in a second terminal.
+
+| VS Code shortcut | Command | Destination |
+| --- | --- | --- |
+| **FLOW: Mill 1 Dock** | `./flow dock1` | Mill feed table placeholder |
+| **FLOW: Mill Wheel Dock** | `./flow dock2` | Mill wheel pose captured in Gazebo |
+| **FLOW: Mill 3 Dock** | `./flow dock3` | Mill 3 pose captured in Gazebo |
+
+All three shortcuts raise the rail for transit, drive to the dock, recheck clearance
+and lower to 0.88 m while staying in navigation mode. The equivalent ROS goal
+for Mill 1 uses `.nan` to select the configured height. A numeric override
 replaces `rail_height_m`.
 
 ```bash
@@ -202,7 +228,6 @@ ros2 action send_goal /dock_and_prepare robot_rail_interfaces/action/DockAndPrep
   '{dock: dock1, rail_position_m: .nan, hand_off_to_manipulation: false}' --feedback
 ```
 
-This raises, drives, rechecks clearance and lowers to 0.88 m.
 Plain Nav2 goals do **not** raise the rail first. Restore transit with
 `/rail/move` or another dock action before departing. The e-stop sign spans
 1.37–1.45 m. Higher positions can collide. Hardware requires a velocity adapter.
@@ -345,7 +370,7 @@ ros2 launch robot_navigation lab_sim.py slam:=true hallway:=true \
   spawn_x:=-2.6 spawn_y:=0.9 spawn_yaw:=-1.5708
 ```
 
-The 1.5 m hallway has four turns and 1 m openings. Earlier 1 m tests
+Add `layout:=none` for the original 1.5 m hallway with four turns and 1 m openings. Earlier 1 m tests
 showed wall contact during rotation with the 1.04 m padded diagonal.
 The wider hallway remains unverified. Use short goals in observed space
 and watch for unseen carts.
@@ -372,7 +397,7 @@ mkdir -p ~/robot_ws/maps
 ros2 run nav2_map_server map_saver_cli -f ~/robot_ws/maps/lab --free 0.196
 ```
 
-Stop the mapping launch. Reload with the same spawn and matching filename.
+Stop the mapping launch. Reload with the same layout, spawn and matching filename.
 
 ```bash
 ros2 launch robot_navigation lab_sim.py map:=$HOME/robot_ws/maps/lab.yaml \

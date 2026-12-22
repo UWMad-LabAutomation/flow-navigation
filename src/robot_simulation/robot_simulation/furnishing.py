@@ -338,12 +338,15 @@ def top_of(parts):
     top = 0.0
     for part in parts:
         z = part['pos'][2]
+        vertical = _rotation(part['rpy'])[2]
         if part['shape'] == 'box':
-            top = max(top, z + part['size'][2] / 2)
+            extent = abs(vertical) @ part['size'] / 2
         elif part['shape'] == 'cylinder':
-            top = max(top, z + max(part['size'][1] / 2, part['size'][0]))
+            radius, length = part['size']
+            extent = radius * math.hypot(*vertical[:2]) + abs(vertical[2]) * length / 2
         else:
-            top = max(top, z + part['size'][0])
+            extent = part['size'][0]
+        top = max(top, z + extent)
     return top
 
 

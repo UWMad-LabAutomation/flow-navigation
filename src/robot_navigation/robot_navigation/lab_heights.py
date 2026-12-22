@@ -9,7 +9,8 @@ from pathlib import Path
 import xml.etree.ElementTree as ET
 
 import numpy as np
-from robot_simulation.lab_scene import BANDS, HEIGHT, vector
+from robot_navigation.rail_clearance import box_overlaps
+from robot_simulation.lab_scene import BANDS, HEIGHT, RESOLUTION, vector
 import yaml
 
 
@@ -78,11 +79,7 @@ def check_bounds(spawn, name, lo, hi, labels, boxes):
     rotation = np.array([[c, -s], [s, c]])
     center = (lo + hi) / 2 @ rotation.T + [x, y]
     half = (hi - lo) / 2
-    delta = boxes[:, :2] - center
-    sizes = boxes[:, 2:]
-    world = abs(delta) <= abs(rotation) @ half + sizes
-    local = abs(delta @ rotation) <= half + sizes @ abs(rotation)
-    hits = np.flatnonzero(world.all(axis=1) & local.all(axis=1))
+    hits = np.flatnonzero(box_overlaps(center, half, yaw, boxes))
     if hits.size:
         raise ValueError(f'{name} at {spawn} overlaps {labels[hits[0]]}')
 
@@ -95,6 +92,9 @@ def polygon(lo, hi):
 def configure(params, travel, output, origin, spawn):
     """Share one set of padded bounds across spawn, planner, controller and monitor."""
     layers = np.load(output / 'bands.npy')
+    xy = np.array(spawn[:2])
+    if (xy < origin).any() or (xy >= origin + np.array(layers.shape[::-1]) * RESOLUTION).any():
+        raise ValueError('Lab spawn lies outside the map')
     filename = output / 'height_map.txt'
     cm = params['global_costmap']['global_costmap']['ros__parameters']
     pad = cm['footprint_padding']
@@ -110,7 +110,9 @@ def configure(params, travel, output, origin, spawn):
     for line in (output / 'lab_bounds.txt').read_text().splitlines():
         label, values = line.split(maxsplit=1)
         xyz = vector(values)
-        bounds.append((label, xyz[:3], xyz[3:]))
+        if len(xyz) != 7 or not np.isfinite(xyz).all():
+            raise ValueError(f'Invalid bounds for {label}')
+        bounds.append((label, xyz[:3], xyz[3:6], xyz[6]))
     rail = rail_model(travel)
     carried = moving_components(travel)
     rows, monitor_heights = [], {}
@@ -121,12 +123,12 @@ def configure(params, travel, output, origin, spawn):
         # Candidates: everything overlapping any height this component can reach.
         bottom = lower[2] + (rail['q_min'] if lift else 0)
         top = upper[2] + (rail['q_max'] if lift else 0)
-        obstacles = [(label, *((a[:2] + b[:2]) / 2), *((b[:2] - a[:2]) / 2), a[2], b[2])
-                     for label, a, b in bounds if a[2] <= top and b[2] >= bottom]
+        obstacles = [(label, *((a[:2] + b[:2]) / 2), *((b[:2] - a[:2]) / 2), a[2], b[2], yaw)
+                     for label, a, b, yaw in bounds if a[2] <= top and b[2] >= bottom]
         # The spawn is at the exported pose (joint position zero).
         resting = [o for o in obstacles if o[5] <= upper[2] and o[6] >= lower[2]]
         check_bounds(spawn, name, lo, hi, [o[0] for o in resting],
-                     np.array([o[1:5] for o in resting]))
+                     np.array([o[1:] for o in resting]))
         rows.append(([name, *((hi + lo) / 2), *((hi - lo) / 2), lower[2], upper[2], int(lift)],
                      obstacles))
         sources = [n for i, n in enumerate(('low', 'middle', 'upper')) if mask & (1 << i)]
@@ -147,7 +149,7 @@ def configure(params, travel, output, origin, spawn):
             'simulation_time_step': .05, 'min_points': 1, 'enabled': True,
         }
     with filename.open('w') as stream:
-        print(layers.shape[1], layers.shape[0], *origin, len(rows),
+        print('v2', layers.shape[1], layers.shape[0], *origin, len(rows),
               rail['q_min'], rail['q_max'], file=stream)
         for row, obstacles in rows:
             print(*row, len(obstacles), file=stream)

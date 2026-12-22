@@ -66,6 +66,24 @@
             "args": ["lab"]
         },
         {
+            "label": "FLOW: Mill 1 Dock",
+            "type": "process",
+            "command": "${workspaceFolder}/flow",
+            "args": ["dock1"]
+        },
+        {
+            "label": "FLOW: Mill Wheel Dock",
+            "type": "process",
+            "command": "${workspaceFolder}/flow",
+            "args": ["dock2"]
+        },
+        {
+            "label": "FLOW: Mill 3 Dock",
+            "type": "process",
+            "command": "${workspaceFolder}/flow",
+            "args": ["dock3"]
+        },
+        {
             "label": "FLOW: Run lab with SLAM",
             "type": "process",
             "command": "${workspaceFolder}/flow",

@@ -12,12 +12,16 @@ service. That service is also a fixed-time flight, which behaves like a first-or
 TAU seconds, so the camera is sent to where the robot will be TAU seconds ahead (from its
 odometry velocity). The two cancel and the camera stays behind the robot through turns. The
 first second is an eased flight in from wherever the camera was. Stop with Ctrl+C or
-`./flow follow stop`. Run it through `./flow follow`, which sets the Gazebo transport
-environment from the open window.
+`./flow follow stop`. Use GZ_PARTITION to select between multiple open windows.
 """
 
+import errno
 import math
+import os
+from pathlib import Path
 import re
+import select
+import socket
 import subprocess
 import sys
 import threading
@@ -49,16 +53,46 @@ def rotate(vector, angle):
     return c * vector[0] - s * vector[1], s * vector[0] + c * vector[1]
 
 
-def spawn_pose():
-    """Return the robot's spawn x, y, z and yaw from the world file the server was given."""
-    server = subprocess.run(['pgrep', '-af', r'^gz sim( |$)'], capture_output=True,
-                            text=True, check=False).stdout
-    sdf = re.search(r'(\S+\.sdf)', server)
-    if not sdf:
+def gazebo_window():
+    """Match one of this user's GUIs to its server by Gazebo transport partition."""
+    output = subprocess.run(['pgrep', '-u', str(os.getuid()), '-af', r'^gz sim( |$)'],
+                            capture_output=True, text=True, check=False).stdout
+    partition = os.environ.get('GZ_PARTITION')
+    windows, worlds = [], {}
+    for line in output.splitlines():
+        pid, command = line.split(maxsplit=1)
+        try:
+            entries = Path(f'/proc/{pid}/environ').read_bytes().split(b'\0')
+        except (FileNotFoundError, PermissionError):
+            continue
+        env = dict(os.fsdecode(e).split('=', 1) for e in entries
+                   if e.startswith((b'GZ_PARTITION=', b'GZ_IP=')))
+        key = env.get('GZ_PARTITION', '')
+        if partition and partition != key:
+            continue
+        if command.startswith('gz sim gui'):
+            windows.append((pid, env))
+        if sdf := re.search(r'(\S+\.sdf)', command):
+            worlds.setdefault(key, set()).add(sdf.group(1))
+    if not windows:
+        sys.exit('No matching Gazebo window. Start ./flow lab or check GZ_PARTITION.')
+    if len(windows) != 1:
+        sys.exit('Multiple Gazebo windows. Select one with GZ_PARTITION.')
+    pid, env = windows[0]
+    os.environ.update(env)
+    paths = worlds.get(env.get('GZ_PARTITION', ''), set())
+    return pid, next(iter(paths)) if len(paths) == 1 else None
+
+
+def spawn_pose(path):
+    """Return the robot's spawn x, y, z and yaw from the selected server's world."""
+    if not path:
         return None
-    with open(sdf.group(1)) as stream:
+    with open(path) as stream:
         pose = re.search(r'<model name="flow_base">.*?<pose[^>]*>([^<]+)</pose>', stream.read(),
                          re.S)
+    if not pose:
+        return None
     values = [float(v) for v in pose.group(1).split()]
     return values[0], values[1], values[2], values[5]
 
@@ -156,28 +190,25 @@ def camera_goal(state, offset, pitch, lead):
     return (x + ox, y + oy, z + offset[2]), quaternion(yaw, pitch)
 
 
-def main(offset):
+def follow(offset, spawn, control, pid):
     """Place the camera behind the robot until interrupted."""
     camera = Camera()
     if not camera.stop_follow():
         print('Gazebo did not answer. Is its window open?', file=sys.stderr)
         return 1
-    spawn = spawn_pose()
-    if spawn is None:
-        print('Could not find the running simulation.', file=sys.stderr)
-        return 1
     odom, view = Stream('/model/flow_base/odometry', Odometry), Stream('/gui/camera/pose', Pose)
     pitch = math.atan2(offset[2] - AIM_HEIGHT, -offset[0])
     try:
         while odom.latest is None or view.latest is None:
-            time.sleep(0.05)
+            if select.select([control], [], [], .05)[0] or not Path(f'/proc/{pid}').exists():
+                return 0
         start_at = view.latest.position
         start = ((start_at.x, start_at.y, start_at.z),
                  (view.latest.orientation.x, view.latest.orientation.y,
                   view.latest.orientation.z, view.latest.orientation.w))
         began = time.time()
         print('Following the robot. Ctrl+C or ./flow follow stop to end.')
-        while True:
+        while Path(f'/proc/{pid}').exists():
             tick = time.time()
             goal = camera_goal(robot_state(odom.latest, spawn), offset, pitch, TAU)
             u = min(1.0, (tick - began) / ARRIVE)
@@ -186,7 +217,10 @@ def main(offset):
                 position = tuple(s + (g - s) * ease for s, g in zip(start[0], goal[0]))
                 goal = position, slerp(start[1], goal[1], ease)
             camera.place(*goal)
-            time.sleep(max(0.0, 1.0 / RATE - (time.time() - tick)))
+            delay = max(0.0, 1.0 / RATE - (time.time() - tick))
+            if select.select([control], [], [], delay)[0]:
+                break
+        return 0
     except KeyboardInterrupt:
         return 0
     finally:
@@ -194,6 +228,41 @@ def main(offset):
         view.close()
 
 
+def main(args):
+    """Stop or replace only this checkout's helper for the selected GUI."""
+    stop = args == ['stop']
+    if not stop:
+        offset = [float(v) for v in args] or [-1.25, 0.0, 2.8]
+        if len(offset) != 3 or not all(map(math.isfinite, offset)):
+            sys.exit('Expected three finite camera offsets.')
+    pid, path = gazebo_window()
+    if not stop:
+        spawn = spawn_pose(path)
+        if spawn is None:
+            sys.exit('Could not identify a unique FLOW world for this window.')
+    # Linux abstract sockets vanish on close. No process signals or stale PID files.
+    directory = Path(__file__).resolve().parent.stat()
+    address = f'\0flow-follow-{os.getuid()}-{directory.st_dev}-{directory.st_ino}-{pid}'
+    with socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM) as control:
+        try:
+            control.sendto(b'stop', address)
+        except ConnectionRefusedError:
+            pass
+        if stop:
+            return 0
+        deadline = time.monotonic() + SERVICE_TIMEOUT / 1000 + 1
+        while True:
+            try:
+                control.bind(address)
+                break
+            except OSError as error:
+                if error.errno != errno.EADDRINUSE:
+                    raise
+                if time.monotonic() >= deadline:
+                    sys.exit('Previous camera helper did not stop.')
+                time.sleep(.05)
+        return follow(offset, spawn, control, pid)
+
+
 if __name__ == '__main__':
-    values = [float(v) for v in sys.argv[1:4]] or [-1.25, 0.0, 2.8]
-    sys.exit(main(values))
+    sys.exit(main(sys.argv[1:]))

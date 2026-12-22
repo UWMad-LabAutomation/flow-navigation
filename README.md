@@ -57,6 +57,12 @@ for private-model details; without private assets, launches use simplified geome
 | `./flow maze [args]` | Launch repeatable maze with Gazebo and RViz (`seed:=42`) |
 | `./flow follow [x y z \| stop]` | In a second terminal, chase the robot in the open Gazebo window (camera offset in the robot frame, default `-1.25 0 2.8`; runs until Ctrl+C); also in Run and Debug and Run Task |
 | `./flow lab` / `./flow slam` | Launch imported lab with static localization or live mapping |
+| `./flow dock1` | **FLOW: Mill 1 Dock** in Run and Debug or Run Task. Once Nav2 is ready in `./flow lab`, send the [dock1 action](src/robot_navigation/README.md#vertical-rail-travel-and-handoff) and display its progress |
+| `./flow dock2` | **FLOW: Mill Wheel Dock** in Run and Debug or Run Task. Once Nav2 is ready in `./flow lab`, [dock at the wheel](src/robot_navigation/README.md#vertical-rail-travel-and-handoff) and lower the rail to 0.88 m |
+| `./flow dock3` | **FLOW: Mill 3 Dock** in Run and Debug or Run Task. Once Nav2 is ready in `./flow lab`, [dock at Mill 3](src/robot_navigation/README.md#vertical-rail-travel-and-handoff) and lower the rail to 0.88 m |
+
+With multiple Gazebo windows, set `GZ_PARTITION` to select one. Starting or stopping
+`./flow follow` only replaces or stops this checkout's helper for that window.
 
 Active-package tasks target the file open under `src/robot_*`. Rebuild after
 editing C++, metadata, or new files. Source `install/setup.bash` before manual
@@ -75,11 +81,16 @@ editing C++, metadata, or new files. Source `install/setup.bash` before manual
 ### Rolling mill lab
 
 ```bash
-ros2 launch robot_navigation lab_sim.py
+./flow lab
+./flow lab --show-args   # List options without starting the simulation
 ```
 
 Opens Gazebo and RViz with the 2-Hi mill room inside the expanded building, initializes
-AMCL, and waits for a **Nav2 Goal**. Defaults include Omni planning, 5 cm grid,
+AMCL, and waits for a **Nav2 Goal**. By default, only the five central rooms have
+ceilings and light panels. The hallways and drivable rooms stay open overhead.
+The robot starts at (−2.6, 0.9) m facing the door (yaw −π/2). With the imported travel
+model, Omni uses three height bands (0–0.35, 0.35–0.88 and 0.88–2.00 m) and checks
+the rail's swept clearance. Other defaults include a 5 cm grid,
 5 ms (200 Hz) physics, 10 Hz batched CPU camera (`80 × 45` rays), IMU fusion,
 [`software_gl:=auto`](src/robot_navigation/README.md#wsl-rendering) (Mesa D3D12
 on supported WSL hosts; pass `software_gl:=1` for software GL), rail control,
@@ -96,14 +107,21 @@ hallways with tile floors, chamfered corners and a V notch, windows with black f
 sealed rooms. The walls and floors reuse the lab's textures, and shadows are on by default. One
 simulated person walks the hallway loop at 0.6 m/s without stopping, keeps out of the mill room, and
 is seen by the camera as a moving obstacle (robot-contact behavior is unverified). It is simulation
-only: dimensions are traced from a sketch, not surveyed. Options:
+only. Dimensions are traced from a sketch. The floor has one continuous contact surface.
+Navigation follows the floor plan and the angles of the diagonal walls. Keep the robot spawn
+at least 1 m from the entire walking route or launch with `people:=none`.
 
 | Argument | Effect |
 | --- | --- |
-| `ceiling:=false` | Remove every ceiling and light panel |
-| `show_ceiling:=true` | Roof all hallways as well as the middle rooms |
-| `people:=''` / `furnishings:=false` / `shadows:=false` | No person / empty sealed rooms / no shadows |
-| `layout:=''` | The original hallway and lab only |
+| `ceiling:=false` | Remove all ceilings and light panels |
+| `show_ceiling:=true` | Roof the entire building |
+| `people:=none` / `shadows:=false` | Disable people / shadows |
+| `furnishings:=false` | Hide visual-only furnishings. Solid equipment stays visible in drivable rooms |
+| `layout:=none` | The original hallway and lab only |
+| `hallway:=false` | Close the lab door and omit the surrounding layout |
+
+See the [lab launch options](src/robot_navigation/README.md#rolling-mill-lab) for navigation,
+camera and display settings. The `./flow slam` shortcut uses the same ceiling defaults.
 
 Third-party meshes are from Gazebo Fuel (CC BY 4.0 or CC0). Their authors and licenses are in
 [`CREDITS.md`](src/robot_simulation/worlds/props/CREDITS.md), and the other textures are drawn by

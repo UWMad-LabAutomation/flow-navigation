@@ -10,12 +10,14 @@ import xml.etree.ElementTree as ET
 
 import numpy as np
 import pytest
-from robot_simulation.lab_scene import generate_lab, RESOLUTION, URDF
+from robot_simulation.lab_scene import check_spawn, generate_lab, RESOLUTION, URDF, vector
 from robot_simulation.layout import (
     add_lines, cut_spans, default_people, furnishings, GLASS, load_layout, offset_polygon,
     to_world, triangulate, walkers, wall_rectangles, wall_segments, window_spans, world_pose,
 )
-from robot_simulation.person import check_person, parse_people, person_model, room_keepout
+from robot_simulation.person import (
+    check_person, check_walker_spawn, parse_people, person_model, room_keepout,
+)
 from robot_simulation.person_walker import build_route, Route
 from scipy import ndimage as ndi
 
@@ -68,8 +70,31 @@ def test_every_space_is_reachable_and_closed(tmp_path):
     for east, north in ((-8.1, 10.4), (-8.1, 2.5), (-2.9, 10.3)):
         x, y = to_world((east, north, east, north))[:2]
         assert label(x, y) == start, (east, north)
-    # The map corner outside every wall stays unreachable.
+    # Outside the floor plan is forbidden even for an isolated custom spawn.
     assert label(origin[0] + 0.5, origin[1] + 0.5) != start
+    with pytest.raises(ValueError, match='overlaps'):
+        check_spawn(grid, origin, (0., -10., 0.), [[.34, .38], [.34, -.38], [-.28, -.38],
+                                                   [-.28, .38]], .02)
+    layers = np.load(tmp_path / 'bands.npy')
+    assert layers[tuple(np.floor(([0., -10.] - origin) / RESOLUTION).astype(int)[::-1])] == 7
+    # Every free cell sits on the continuous friction surface, including thresholds.
+    room = ET.parse(tmp_path / 'lab.sdf').find("world/model[@name='rolling_mill_lab_static']/link")
+    floors = [c for c in room.iter('collision') if c.find('surface/friction') is not None]
+    assert len(floors) == 1
+    center = vector(floors[0].findtext('pose'))[:3]
+    half = vector(floors[0].findtext('geometry/box/size')) / 2
+    assert center[2] + half[2] == pytest.approx(0.)
+    free = origin + (np.argwhere(grid == 254)[:, ::-1] + .5) * RESOLUTION
+    assert (abs(free - center[:2]) <= half[:2] + 1e-9).all()
+
+
+def test_walker_clearance_includes_segments_and_closing_leg():
+    """Reserve the whole closed path, even between waypoints far from the start."""
+    loop = [(0., 0.), (4., 0.), (4., 4.), (0., 4.)]
+    for xy in ((0., 0.), (4., 2.), (2., 3.01), (-.5, 2.)):
+        with pytest.raises(ValueError, match="^Can not spawn in person's path$"):
+            check_walker_spawn(loop, (*xy, 0.))
+    check_walker_spawn(loop, (2., 2., 0.))
 
 
 @needs_lab
@@ -255,6 +280,26 @@ def test_furniture_fits_its_room_without_overlap():
             overlap = (min(ax1, bx1) - max(ax0, bx0) > 0.005
                        and min(ay1, by1) - max(ay0, by0) > 0.005)
             assert not overlap, (a['item'], b['item'])
+
+
+@needs_lab
+def test_open_benches_stay_visible_and_solid_without_decorations(tmp_path):
+    """Keep equipment on the three open benches at the height of the drawn primitives."""
+    spec = load_layout(WORLDS, 'mse_lab_approx')
+    placed = furnishings(spec, solid_only=True)
+    benches = [p for p in placed if p['item']['type'] == 'bench']
+    assert [len(p['item']['on']) for p in benches] == [2, 3, 3]
+    generate_lab(WORLDS, tmp_path, SPAWN, layout='mse_lab_approx', furnish=False)
+    world = ET.parse(tmp_path / 'lab.sdf').find('world')
+    visuals = world.findall("model[@name='lab_furnishings']/link/visual")
+    assert len(visuals) == sum(len(p['parts']) for p in placed)
+    room = world.find("model[@name='rolling_mill_lab_static']/link")
+    boxes = [(vector(c.findtext('pose')), vector(c.findtext('geometry/box/size')))
+             for c in room.iter('collision') if c.find('geometry/box') is not None]
+    for bench, expected in zip(benches, (1.53, 1.468, 1.468)):
+        xy = bench['world'][:2]
+        heights = [p[2] + size[2] / 2 for p, size in boxes if np.allclose(p[:2], xy)]
+        assert heights == pytest.approx([expected], abs=.001)
 
 
 def _top(parts):

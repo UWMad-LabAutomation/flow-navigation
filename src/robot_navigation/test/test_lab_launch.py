@@ -6,13 +6,16 @@
 import math
 from pathlib import Path
 import runpy
+import xml.etree.ElementTree as ET
 
+from ament_index_python.packages import get_package_share_directory
 from launch import LaunchContext
 from launch.actions import (
     DeclareLaunchArgument, GroupAction, OpaqueFunction, SetEnvironmentVariable,
 )
 from launch_ros.actions import Node
 import pytest
+import yaml
 
 
 LAUNCH = Path(__file__).resolve().parents[1] / 'launch'
@@ -77,6 +80,7 @@ def test_lab_launch_defaults(monkeypatch, tmp_path):
     assert 'LIBGL_ALWAYS_SOFTWARE' not in context.environment
     for name, value in {
             'planner': 'omni', 'slam': 'false', 'hallway': 'true', 'map': '', 'layers': 'true',
+            'ceiling': 'true', 'people': 'auto', 'layout': 'mse_lab_approx',
             'camera_fps': '10', 'camera_batch': 'true',
             'use_imu': 'true', 'gui': 'true', 'use_rviz': 'true',
             'robot_model': 'auto', 'full_collisions': 'false', 'show_ceiling': 'false'}.items():
@@ -112,21 +116,67 @@ def test_lab_software_gl_modes(monkeypatch, tmp_path):
 
 
 @pytest.mark.skipif(not LAB_URDF.is_file(), reason='Private lab not imported')
-@pytest.mark.parametrize('layers', ['true', 'false'])
+@pytest.mark.parametrize('layers', [None, 'false'])
 def test_lab_launch_with_imported_assets(monkeypatch, tmp_path, layers):
-    """Execute full _launch_lab when private rolling-mill assets are present."""
+    """Check the generated default lab and the explicit flat navigation override."""
     monkeypatch.setenv('ROS_LOG_DIR', str(tmp_path))
     monkeypatch.delenv('LIBGL_ALWAYS_SOFTWARE', raising=False)
     context = LaunchContext()
-    context.launch_configurations['layers'] = layers
+    if layers is not None:
+        context.launch_configurations['layers'] = layers
     returned = _execute_lab_actions(context, run_launch_lab=True)
     args = dict(returned[-1].launch_arguments)
     assert args['camera_batch'].perform(context) == 'true'
-    if 'height_params.yaml' in args.get('params_file', ''):
-        assert layers == 'true'
+    assert args['planner'].perform(context) == 'omni'
+    world = ET.parse(args['world']).find('world')
+    pose = world.findtext("model[@name='flow_base']/pose").split()
+    assert [float(pose[i]) for i in (0, 1, 5)] == pytest.approx([-2.6, .9, -math.pi / 2])
+    walker = world.find("model[@name='person_0']/plugin")
+    assert walker.findtext('module_name') == 'robot_simulation.person_walker'
+    assert float(walker.findtext('speed')) == pytest.approx(.6)
+    meshes = [Path(e.text).name for e in world.iter('uri')]
+    assert [name for name in meshes if name.startswith('ceiling')] == ['ceiling_0.obj']
+    travel = Path(get_package_share_directory('robot_description')) / 'urdf/lab_twin/travel.xacro'
+    nodes = [action.node_executable for action in returned if isinstance(action, Node)]
+    if layers is None and travel.is_file():
+        assert 'rail_controller' in nodes
         assert Path(args['controller_overrides']).name == 'nav2_lab_omni.yaml'
+        params = yaml.safe_load(Path(args['params_file']).read_text())
+        monitor = params['collision_monitor']['ros__parameters']
+        assert {'low', 'middle', 'upper'} <= set(monitor['observation_sources'])
+        assert 'rail_points' in monitor['Rail']['sources_names']
     else:
+        assert 'rail_controller' not in nodes
         assert 'controller_overrides' not in args
+
+
+@pytest.mark.skipif(not LAB_URDF.is_file(), reason='Private lab not imported')
+@pytest.mark.parametrize('options,expanded,open_door,person', [
+    ({'people': 'none'}, True, True, False),
+    ({'layout': 'none'}, False, True, True),
+    ({'hallway': 'false'}, False, False, False),
+])
+def test_lab_scene_switches(monkeypatch, tmp_path, options, expanded, open_door, person):
+    """Exercise the nonempty CLI values and the closed-room override."""
+    monkeypatch.setenv('ROS_LOG_DIR', str(tmp_path))
+    context = LaunchContext()
+    context.launch_configurations.update(options)
+    actions = _execute_lab_actions(context, run_launch_lab=True)
+    world = ET.parse(dict(actions[-1].launch_arguments)['world']).find('world')
+    assert (world.find("model[@name='fuel_models']") is not None) == expanded
+    assert (world.find("model[@name='person_0']") is not None) == person
+    assert any(e.text.endswith('/trim_open.obj') for e in world.iter('uri')) == open_door
+
+
+@pytest.mark.skipif(not LAB_URDF.is_file(), reason='Private lab not imported')
+@pytest.mark.parametrize('x,y', [('-13.15', '3.0'), ('-2.13', '-11.0')])
+def test_reject_spawn_anywhere_on_walk(monkeypatch, tmp_path, x, y):
+    """Block the initial pose and a later part of the walk before starting any nodes."""
+    monkeypatch.setenv('ROS_LOG_DIR', str(tmp_path))
+    context = LaunchContext()
+    context.launch_configurations.update(spawn_x=x, spawn_y=y)
+    with pytest.raises(ValueError, match="^Can not spawn in person's path$"):
+        _execute_lab_actions(context, run_launch_lab=True)
 
 
 def test_navigation_rviz_resolves_graphics_at_execution_time(wsl_gpu, monkeypatch, tmp_path):

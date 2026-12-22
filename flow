@@ -9,6 +9,9 @@ usage() {
 ./flow check                         Check dependencies without installing them
 ./flow debug-build                   Build the three C++ plugin packages with symbols
 ./flow lab|slam|maze [launch args]   Start a visible simulation and RViz
+./flow dock1                         Dock at Mill 1 in the running height-aware lab
+./flow dock2                         Dock at the mill wheel in the running height-aware lab
+./flow dock3                         Dock at Mill 3 in the running height-aware lab
 ./flow follow [x y z | stop]         Keep the open Gazebo window's camera behind the robot (default -1.25 0 2.8)
 HELP
 }
@@ -23,42 +26,25 @@ case "$action" in
             slam) launch=(lab_sim.py slam:=true hallway:=true) ;;
             maze) launch=(maze_navigation_launch.py camera_fps:=10 use_imu:=true) ;;
         esac
-        exec scripts/ros-python /opt/ros/jazzy/bin/ros2 launch robot_navigation \
-            "${launch[@]}" gui:=true use_rviz:=true "$@"
+        launch+=(gui:=true use_rviz:=true)
+        # Jazzy rejects empty CLI values before the launch file can read them.
+        for arg in "$@"; do
+            if [[ $action != maze && ( $arg == people:= || $arg == layout:= ) ]]; then
+                arg+=none
+            fi
+            launch+=("$arg")
+        done
+        exec scripts/ros-python /opt/ros/jazzy/bin/ros2 launch robot_navigation "${launch[@]}"
+        ;;
+    dock1|dock2|dock3)
+        if (( $# )); then usage >&2; exit 2; fi
+        exec scripts/ros-python /opt/ros/jazzy/bin/ros2 action send_goal \
+            /dock_and_prepare robot_rail_interfaces/action/DockAndPrepare \
+            "{dock: $action, rail_position_m: .nan, hand_off_to_manipulation: false}" --feedback
         ;;
     follow)
-        # Third-person view in a running Gazebo window: the camera tracks the robot model at a
-        # fixed offset (metres, in the robot's own frame: x forward, z up) from it. Run from a second terminal.
-        # Gazebo finds the GUI by its transport partition, so borrow it from the running window
-        # in case this terminal's environment differs from the one that started Gazebo.
-        gui=$(pgrep -f '^gz sim gui' | head -1 || true)
-        if [[ -z $gui ]]; then
-            echo "No Gazebo window is running. Start ./flow lab first." >&2
-            exit 1
-        fi
-        while IFS= read -r line; do
-            case $line in GZ_PARTITION=*|GZ_IP=*) export "${line?}" ;; esac
-        done < <(tr '\0' '\n' < "/proc/$gui/environ" 2>/dev/null || true)
-        echo "Gazebo window pid $gui, partition ${GZ_PARTITION:-default}"
-        call() {
-            gz service -s "$1" --reqtype "$2" --reptype gz.msgs.Boolean --timeout 10000 \
-                --req "$3" || {
-                echo "Call to $1 failed. Services this terminal can see:" >&2
-                gz service -l 2>&1 | grep -E '/gui/(follow|move_to)' >&2 || echo "(none)" >&2
-                exit 1
-            }
-        }
-        if [[ ${1:-} == stop ]]; then
-            pkill -f 'scripts/follow_camera.py' || true
-            call /gui/follow gz.msgs.StringMsg 'data: ""'
-            exit 0
-        fi
-        offset=("$@")
-        (( $# == 0 )) && offset=(-1.25 0 2.8)
-        if (( ${#offset[@]} != 3 )); then usage >&2; exit 2; fi
-        # The helper places the camera itself, directly behind the robot, until Ctrl+C or `stop`.
-        pkill -f 'scripts/follow_camera.py' || true
-        exec scripts/ros-python scripts/follow_camera.py "${offset[@]}"
+        if (( $# != 0 && $# != 3 )) && [[ $* != stop ]]; then usage >&2; exit 2; fi
+        exec scripts/ros-python scripts/follow_camera.py "$@"
         ;;
     build|test|debug-build|check) ;;
     *) usage >&2; exit 2 ;;

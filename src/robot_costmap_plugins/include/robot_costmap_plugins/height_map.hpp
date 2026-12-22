@@ -26,6 +26,7 @@ class HeightMap
     std::string name;
     double x, y, hx, hy;
     double z0{-1e9}, z1{1e9};
+    double c{1.0}, s{0.0};
   };
   struct Component
   {
@@ -58,14 +59,17 @@ class HeightMap
   static constexpr double res = 0.05;
   static constexpr double max_margin = 0.05;
 
-  static Box readBox(std::istream & in)
+  static Box readBox(std::istream & in, bool oriented)
   {
     Box b;
+    double yaw = 0.0;
     if (!(in >> b.name >> b.x >> b.y >> b.hx >> b.hy >> b.z0 >> b.z1) || b.hx <= 0 ||
-      b.hy <= 0 || !(b.z0 <= b.z1))
+      b.hy <= 0 || !(b.z0 <= b.z1) || (oriented && !(in >> yaw)) || !std::isfinite(yaw))
     {
       throw std::runtime_error("Invalid lab box");
     }
+    b.c = std::cos(yaw);
+    b.s = std::sin(yaw);
     return b;
   }
 
@@ -106,6 +110,14 @@ public:
   {
     body_.clear();
     live_.clear();
+    // Version 2 adds the obstacle's yaw after its local half sizes and height limits.
+    const bool oriented = (in >> std::ws).peek() == 'v';
+    if (oriented) {
+      std::string version;
+      if (!(in >> version) || version != "v2") {
+        throw std::runtime_error("Unknown lab height map version");
+      }
+    }
     int count;
     if (!(in >> width_ >> height_ >> ox_ >> oy_ >> count >> lift_min_ >> lift_max_) ||
       width_ <= 0 || height_ <= 0 || count <= 0 || lift_min_ > 0 || lift_max_ < 0)
@@ -134,17 +146,19 @@ public:
       if (!(in >> n) || n <= 0) {throw std::runtime_error("Missing static bounds");}
       part.solids.reserve(n);
       for (int k = 0; k < n; ++k) {
-        part.solids.push_back(readBox(in));
+        part.solids.push_back(readBox(in, oriented));
       }
       // Count first, then fill contiguous cell lists in file order. This avoids
       // a separate vector and repeated allocations for each component and cell.
       const auto visit = [&](auto emit) {
           for (int k = 0; k < n; ++k) {
             const auto & ob = part.solids[k];
-            const int x0 = std::max(0, int((ob.x - ob.hx - r - ox_) / res));
-            const int y0 = std::max(0, int((ob.y - ob.hy - r - oy_) / res));
-            const int x1 = std::min(width_ - 1, int((ob.x + ob.hx + r - ox_) / res));
-            const int y1 = std::min(height_ - 1, int((ob.y + ob.hy + r - oy_) / res));
+            const double hx = std::abs(ob.c) * ob.hx + std::abs(ob.s) * ob.hy;
+            const double hy = std::abs(ob.s) * ob.hx + std::abs(ob.c) * ob.hy;
+            const int x0 = std::max(0, int((ob.x - hx - r - ox_) / res));
+            const int y0 = std::max(0, int((ob.y - hy - r - oy_) / res));
+            const int x1 = std::min(width_ - 1, int((ob.x + hx + r - ox_) / res));
+            const int y1 = std::min(height_ - 1, int((ob.y + hy + r - oy_) / res));
             for (int j = y0; j <= y1; ++j) {
               for (int u = x0; u <= x1; ++u) {emit(j * width_ + u, k);}
             }
@@ -234,9 +248,13 @@ public:
       const auto intersects = [&](const Box & ob) {
           if (ob.z1 < z0 || ob.z0 > z1) {return false;}
           const double dx = ob.x - px, dy = ob.y - py;
-          if (std::abs(dx) > hx + ob.hx || std::abs(dy) > hy + ob.hy ||
-            std::abs(c * dx + s * dy) > bx + a * ob.hx + b * ob.hy ||
-            std::abs(c * dy - s * dx) > by + b * ob.hx + a * ob.hy)
+          // Test both boxes' axes. World bounds are only for the cell index.
+          const double ca = std::abs(c * ob.c + s * ob.s);
+          const double sa = std::abs(s * ob.c - c * ob.s);
+          if (std::abs(ob.c * dx + ob.s * dy) > ca * bx + sa * by + ob.hx ||
+            std::abs(ob.c * dy - ob.s * dx) > sa * bx + ca * by + ob.hy ||
+            std::abs(c * dx + s * dy) > bx + ca * ob.hx + sa * ob.hy ||
+            std::abs(c * dy - s * dx) > by + sa * ob.hx + ca * ob.hy)
           {
             return false;
           }

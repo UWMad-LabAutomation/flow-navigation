@@ -78,6 +78,23 @@ TEST(HeightMap, LiveObstacleAndGridAlignment)
   EXPECT_THROW(m.refresh(grid), std::runtime_error);
 }
 
+TEST(HeightMap, DiagonalWallUsesItsOwnAxesAndCoversBothEnds)
+{
+  std::stringstream input;
+  input << "v2 60 60 -1.5 -1.5 1 -0.75 0.25\n"
+        << "Base 0 0 .2 .1 0 .35 0 1\n"
+        << "wall 0 0 1 .05 0 2 0.7853981633974483\n";
+  for (int i = 0; i < 3600; ++i) {input << "0 ";}
+  HeightMap m;
+  m.load(input);
+  EXPECT_FALSE(m.blocked(-.5, .5, 0));
+  EXPECT_TRUE(m.blocked(-.68, -.68, 0));
+  EXPECT_TRUE(m.blocked(.68, .68, M_PI / 4));
+  EXPECT_TRUE(m.blocked(0, .25, 0));
+  EXPECT_FALSE(m.blocked(0, .25, M_PI / 4));
+  EXPECT_EQ(m.clearance(0, .25, M_PI / 4, .05), HeightMap::Clearance::Near);
+}
+
 // A rail carried at z 1.1-1.3 (at joint position 0) under a sign whose lower
 // edge is 1.5 m. The deck-level rail sees the sign only after rising 0.2 m.
 HeightMap railScene(Costmap2D & grid)

@@ -82,6 +82,8 @@ def _launch_lab(context):
     slam = LaunchConfiguration('slam').perform(context) == 'true'
     hallway = LaunchConfiguration('hallway').perform(context) == 'true'
     layout = LaunchConfiguration('layout').perform(context).strip()
+    if not hallway or layout == 'none':
+        layout = ''
     saved = LaunchConfiguration('map').perform(context)
     if saved:
         saved = str(Path(saved).expanduser().resolve())
@@ -91,9 +93,11 @@ def _launch_lab(context):
     flat = slam or bool(saved)
     shadows = LaunchConfiguration('shadows').perform(context) == 'true'
     furnish = LaunchConfiguration('furnishings').perform(context) == 'true'
-    text = LaunchConfiguration('people').perform(context)
+    text = LaunchConfiguration('people').perform(context).strip()
     walking = []
-    if text == 'auto':
+    if text == 'none':
+        text = ''
+    elif text == 'auto':
         if layout:
             # The layout's people walk their routes without stopping.
             text, walking = '', walkers(load_layout(worlds, layout))
@@ -197,9 +201,14 @@ def generate_launch_description():
             description='Graphics mode: auto uses GPU D3D12 on WSL unless overridden, '
                         '1 forces software GL, 0 clears LIBGL_ALWAYS_SOFTWARE.',
         ),
-        DeclareLaunchArgument('planner', default_value='omni', choices=['omni', 'hybrid']),
-        DeclareLaunchArgument('camera_fps', default_value='10'),
-        DeclareLaunchArgument('camera_batch', default_value='true', choices=['true', 'false']),
+        DeclareLaunchArgument(
+            'planner', default_value='omni', choices=['omni', 'hybrid'],
+            description='Omni supports sideways travel. Hybrid A* uses a flat footprint.'),
+        DeclareLaunchArgument('camera_fps', default_value='10',
+                              description='Depth camera frames per simulated second.'),
+        DeclareLaunchArgument(
+            'camera_batch', default_value='true', choices=['true', 'false'],
+            description='Batch CPU camera rays. Set false to use native Gazebo rays.'),
         DeclareLaunchArgument(
             'slam', default_value='false', choices=['true', 'false'],
             description='Start with an empty map and build a flat 2D grid from the camera.'),
@@ -208,35 +217,44 @@ def generate_launch_description():
             description='Saved camera map to navigate on. Use the spawn it was mapped from.'),
         DeclareLaunchArgument(
             'hallway', default_value='true', choices=['true', 'false'],
-            description='Open the lab door into a 1.5 m wide hallway with four turns.'),
+            description='Open the lab door. false closes the lab and disables the layout.'),
         DeclareLaunchArgument(
             'layers', default_value='true', choices=['true', 'false'],
-            description='Height-layer checks, rail control and docks (Omni, static map only).'),
-        DeclareLaunchArgument('use_imu', default_value='true'),
-        DeclareLaunchArgument('gui', default_value='true'),
-        DeclareLaunchArgument('use_rviz', default_value='true'),
-        DeclareLaunchArgument('robot_model', default_value='auto'),
+            description='Enable three height bands, rail control and docks with Omni, '
+                        'the generated map and the detailed robot.'),
+        DeclareLaunchArgument('use_imu', default_value='true',
+                              description='Fuse gyro data with wheel odometry.'),
+        DeclareLaunchArgument('gui', default_value='true', description='Open the Gazebo window.'),
+        DeclareLaunchArgument('use_rviz', default_value='true', description='Open RViz.'),
+        DeclareLaunchArgument(
+            'robot_model', default_value='auto', choices=['auto', 'lab_twin', 'simple'],
+            description='Auto uses the detailed travel model when installed.'),
         DeclareLaunchArgument('spawn_x', default_value='-2.6', description='Map X in metres.'),
         DeclareLaunchArgument('spawn_y', default_value='0.9', description='Map Y in metres.'),
         DeclareLaunchArgument('spawn_yaw', default_value=str(-math.pi / 2),
                               description='Map yaw in radians.'),
-        DeclareLaunchArgument('ceiling', default_value='true', choices=['true', 'false'],
-                              description='false removes every ceiling and light panel.'),
-        DeclareLaunchArgument('show_ceiling', default_value='false', choices=['true', 'false']),
+        DeclareLaunchArgument(
+            'ceiling', default_value='true', choices=['true', 'false'],
+            description='Enable ceilings and light panels over the middle rooms.'),
+        DeclareLaunchArgument(
+            'show_ceiling', default_value='false', choices=['true', 'false'],
+            description='With ceiling:=true, extend the roof over the entire lab and hallways.'),
         DeclareLaunchArgument(
             'layout', default_value='mse_lab_approx',
-            description="Walls and floors around the lab from layouts/<name>.yaml. Use '' "
-                        'for the older fixed hallway (hallway:=).'),
+            description='Walls and floors around the lab from layouts/<name>.yaml. '
+                        'Use none for the older fixed hallway.'),
         DeclareLaunchArgument('furnishings', default_value='true', choices=['true', 'false'],
                               description='Add visual-only furniture to the sealed layout rooms.'),
         DeclareLaunchArgument('shadows', default_value='true', choices=['true', 'false'],
                               description='Cast shadows. Turn off to gain GUI frame rate.'),
         DeclareLaunchArgument(
             'people', default_value='auto',
-            description="Standing people as 'x,y,yaw;x,y,yaw'. auto uses the layout's walking "
-                        "people (or one past the old hallway's end), '' none. They are refused "
-                        'inside the lab room.'),
-        DeclareLaunchArgument('full_collisions', default_value='false', choices=['true', 'false']),
+            description="Auto uses the layout's walker or a standing person past the original "
+                        "hallway. Use none to disable people or 'x,y,yaw;x,y,yaw' for standing "
+                        'people outside the mill room.'),
+        DeclareLaunchArgument(
+            'full_collisions', default_value='false', choices=['true', 'false'],
+            description='Keep separate collision shapes for small fittings.'),
         OpaqueFunction(function=_configure_lab_graphics),
         OpaqueFunction(function=_launch_lab),
     ])

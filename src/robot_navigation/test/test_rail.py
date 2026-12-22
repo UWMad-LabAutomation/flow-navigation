@@ -171,6 +171,22 @@ def test_dock1_transit_and_drop_heights():
     assert 'rail_height_m' not in docks['mill_center']
 
 
+@pytest.mark.parametrize('name, gazebo, rviz', [
+    ('dock2', (-1.070036, -.004987, -.028640), (-1.060802, .013502, -.032434)),
+    ('dock3', (.035411, .905772, -1.562421), (.055417, .904978, -1.563538)),
+])
+def test_captured_mill_dock(name, gazebo, rviz):
+    """The saved Gazebo target agrees with the RViz pose within docking tolerance."""
+    dock = load_docks(NAV / 'config/lab_docks.yaml')[name]
+    assert dock_error(dock, gazebo) == pytest.approx((0., 0.))
+    distance, yaw = dock_error(dock, rviz)
+    assert distance <= dock['position_tolerance']
+    assert yaw <= dock['yaw_tolerance']
+    assert dock['rail_height_m'] == pytest.approx(.88)
+    assert 'transit_height_m' not in dock
+    assert 'rail_range' not in dock
+
+
 def test_map_pose():
     """Honor configured frames and report missing TF without substituting a pose."""
     node = Mock()

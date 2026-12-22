@@ -37,6 +37,27 @@
             "justMyCode": false
         },
         {
+            "name": "FLOW: Mill 1 Dock",
+            "type": "node-terminal",
+            "request": "launch",
+            "command": "./flow dock1",
+            "cwd": "${workspaceFolder}"
+        },
+        {
+            "name": "FLOW: Mill Wheel Dock",
+            "type": "node-terminal",
+            "request": "launch",
+            "command": "./flow dock2",
+            "cwd": "${workspaceFolder}"
+        },
+        {
+            "name": "FLOW: Mill 3 Dock",
+            "type": "node-terminal",
+            "request": "launch",
+            "command": "./flow dock3",
+            "cwd": "${workspaceFolder}"
+        },
+        {
             "name": "FLOW: Follow robot in Gazebo (third person)",
             "type": "node-terminal",
             "request": "launch",

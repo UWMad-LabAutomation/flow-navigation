@@ -8,13 +8,32 @@ import math
 import numpy as np
 
 
+def box_overlaps(center, half, yaw, boxes):
+    """Test a robot rectangle against obstacle rectangles on both pairs of local axes."""
+    dx, dy = (boxes[:, :2] - center).T
+    hx, hy = boxes[:, 2:4].T
+    c, s = math.cos(yaw), math.sin(yaw)
+    # Live cells and legacy bounds are axis-aligned. Version 2 appends yaw after z0, z1.
+    if boxes.shape[1] == 7:
+        co, so = np.cos(boxes[:, 6]), np.sin(boxes[:, 6])
+    else:
+        co, so = 1., 0.
+    ca, sa = abs(c * co + s * so), abs(s * co - c * so)
+    bx, by = half
+    return ((abs(co * dx + so * dy) <= hx + ca * bx + sa * by)
+            & (abs(co * dy - so * dx) <= hy + sa * bx + ca * by)
+            & (abs(c * dx + s * dy) <= bx + ca * hx + sa * hy)
+            & (abs(c * dy - s * dx) <= by + sa * hx + ca * hy))
+
+
 class RailClearance:
     """Oriented-box tests between the robot's components and the lab, over lift heights."""
 
     def __init__(self, path):
         """Load the file written by lab_heights.configure (same one the C++ planner reads)."""
         tokens = open(path).read().split()
-        pos = 0
+        oriented = tokens[:1] == ['v2']
+        pos = 1 if oriented else 0
 
         def take(count):
             nonlocal pos
@@ -37,10 +56,13 @@ class RailClearance:
             name = take(1)[0]
             x, y, hx, hy, z0, z1 = (float(v) for v in take(6))
             moving, size = int(take(1)[0]), int(take(1)[0])
-            names, boxes = [], np.empty((size, 6))
+            fields = 7 if oriented else 6
+            names, boxes = [], np.empty((size, fields))
             for k in range(size):
                 names.append(take(1)[0])
-                boxes[k] = [float(v) for v in take(6)]
+                boxes[k] = [float(v) for v in take(fields)]
+            if not np.isfinite(boxes).all():
+                raise ValueError('Non-finite lab obstacle')
             self.components.append({
                 'name': name, 'center': np.array([x, y]), 'half': np.array([hx, hy]),
                 'z': (z0, z1), 'moving': bool(moving), 'names': names, 'boxes': boxes})
@@ -81,15 +103,10 @@ class RailClearance:
             for group, labels in ((boxes, part['names']), (self._live, None)):
                 if not len(group):
                     continue
-                delta = group[:, :2] - center
-                half = group[:, 2:4]
-                world = (abs(delta) <= reach + half).all(axis=1)
+                overlap = box_overlaps(center, part['half'], yaw, group)
                 if labels is not None:
-                    world &= (boxes[:, 4] <= z1) & (boxes[:, 5] >= z0)
-                if not world.any():
-                    continue
-                local = (abs(delta @ rotation) <= part['half'] + half @ absolute).all(axis=1)
-                hits = np.flatnonzero(world & local)
+                    overlap &= (boxes[:, 4] <= z1) & (boxes[:, 5] >= z0)
+                hits = np.flatnonzero(overlap)
                 if hits.size:
                     return f"{part['name']} intersects " + (
                         labels[hits[0]] if labels is not None else 'a live obstacle')
