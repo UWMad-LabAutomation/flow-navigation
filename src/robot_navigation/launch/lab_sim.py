@@ -18,9 +18,14 @@ from launch.actions import (
 from launch.launch_description_sources import PythonLaunchDescriptionSource
 from launch.substitutions import LaunchConfiguration
 from launch_ros.actions import Node
+import numpy as np
 from robot_navigation.lab_heights import configure, wait_recovery
-from robot_simulation.lab_scene import check_spawn, generate_lab
+from robot_simulation.lab_scene import check_spawn, generate_lab, RESOLUTION
+from robot_simulation.layout import default_people, load_layout
+from robot_simulation.person import parse_people
 import yaml
+
+DEFAULT_PERSON = '-1.0,-10.0,1.5708'
 
 
 def roll_global_costmap(params):
@@ -29,13 +34,19 @@ def roll_global_costmap(params):
         {'rolling_window': True, 'width': 20, 'height': 20})
 
 
-def _views(nav, output, flat, hallway):
+def _views(nav, output, flat, hallway, grid=None, origin=None):
     """Use lab-scale views without editing the user's Gazebo or maze RViz preferences."""
     config = yaml.safe_load((nav / 'config/flow_navigation.rviz').read_text())
     view = config['Visualization Manager']['Views']['Current']
     if flat:
         # A camera map's frame is the starting pose, so keep "ahead at start" up.
         view.update({'Scale': 70, 'Angle': -math.pi / 2, 'X': 0.0, 'Y': 0.0})
+    elif origin is not None:
+        # Centre the whole generated map. RViz scale is pixels per metre.
+        size = np.array(grid.shape[::-1]) * RESOLUTION
+        centre = origin + size / 2
+        view.update({'Scale': float(min(1300 / size[1], 800 / size[0])), 'Angle': math.pi,
+                     'X': float(centre[0]), 'Y': float(centre[1])})
     elif hallway:
         view.update({'Scale': 60, 'Angle': 0.0, 'X': -1.0, 'Y': -3.5})
     else:
@@ -46,8 +57,14 @@ def _views(nav, output, flat, hallway):
     template = prefix / 'opt/gz_sim_vendor/share/gz/gz-sim8/gui/gui.config'
     if not template.is_file():
         return ''
+    pose, yaw = '-0.88 -0.50 8.7', math.pi / 2
+    if origin is not None:
+        size = np.array(grid.shape[::-1]) * RESOLUTION
+        centre = origin + size / 2
+        pose = f'{centre[0]:.2f} {centre[1]:.2f} {max(8.7, 0.9 * size.max()):.1f}'
+        yaw = math.pi  # plan north (the sketch's up) is world -x
     gui = re.sub(r'<camera_pose>.*?</camera_pose>',
-                 '<camera_pose>-0.88 -0.50 8.7 0 1.515 1.57079633</camera_pose>',
+                 f'<camera_pose>{pose} 0 1.515 {yaw:.8f}</camera_pose>',
                  template.read_text(), count=1)
     (output / 'gui.config').write_text(gui)
     return str(output / 'gui.config')
@@ -66,6 +83,7 @@ def _launch_lab(context):
     full = LaunchConfiguration('full_collisions').perform(context) == 'true'
     slam = LaunchConfiguration('slam').perform(context) == 'true'
     hallway = LaunchConfiguration('hallway').perform(context) == 'true'
+    layout = LaunchConfiguration('layout').perform(context).strip()
     saved = LaunchConfiguration('map').perform(context)
     if saved:
         saved = str(Path(saved).expanduser().resolve())
@@ -73,7 +91,16 @@ def _launch_lab(context):
             raise ValueError(f'map:= needs an existing map YAML and slam:=false, got {saved}')
     # A camera-built map is flat and its frame is the mapping run's starting pose.
     flat = slam or bool(saved)
-    grid, origin = generate_lab(worlds, output, spawn, ceiling, full, hallway)
+    shadows = LaunchConfiguration('shadows').perform(context) == 'true'
+    text = LaunchConfiguration('people').perform(context)
+    if text == 'auto':
+        # Out of the way past the hallway's open end, facing back toward it.
+        if layout:
+            text = default_people(load_layout(worlds, layout))
+        else:
+            text = DEFAULT_PERSON if hallway else ''
+    grid, origin = generate_lab(worlds, output, spawn, ceiling, full, hallway, shadows,
+                                parse_people(text), layout or None)
     params = yaml.safe_load((nav / 'config/nav2_flow_params.yaml').read_text())
     cm = params['global_costmap']['global_costmap']['ros__parameters']
     travel = Path(get_package_share_directory('robot_description')) / 'urdf/lab_twin/travel.xacro'
@@ -91,7 +118,7 @@ def _launch_lab(context):
         # The camera never saw the starting spot, so plan beyond the saved map too.
         roll_global_costmap(params)
         (output / 'mapping_params.yaml').write_text(yaml.safe_dump(params))
-    gui = _views(nav, output, flat, hallway)
+    gui = _views(nav, output, flat, hallway, grid, origin if layout else None)
     args = {name: LaunchConfiguration(name) for name in (
         'planner', 'slam', 'camera_fps', 'camera_batch', 'use_imu', 'gui', 'use_rviz',
         'robot_model')}
@@ -193,6 +220,16 @@ def generate_launch_description():
         DeclareLaunchArgument('spawn_yaw', default_value=str(-math.pi / 2),
                               description='Map yaw in radians.'),
         DeclareLaunchArgument('show_ceiling', default_value='false', choices=['true', 'false']),
+        DeclareLaunchArgument(
+            'layout', default_value='mse_lab_approx',
+            description="Walls and floors around the lab from layouts/<name>.yaml. Use '' "
+                        'for the older fixed hallway (hallway:=).'),
+        DeclareLaunchArgument('shadows', default_value='true', choices=['true', 'false'],
+                              description='Cast shadows. Turn off to gain GUI frame rate.'),
+        DeclareLaunchArgument(
+            'people', default_value='auto',
+            description="Kinematic people as 'x,y,yaw;x,y,yaw'. auto puts one past the "
+                        "hallway end, '' none. They are refused inside the lab room."),
         DeclareLaunchArgument('full_collisions', default_value='false', choices=['true', 'false']),
         OpaqueFunction(function=_configure_lab_graphics),
         OpaqueFunction(function=_launch_lab),

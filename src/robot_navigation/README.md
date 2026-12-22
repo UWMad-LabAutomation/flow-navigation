@@ -70,7 +70,10 @@ ros2 launch robot_navigation lab_sim.py
 | `slam:=true` | Start mapping camera scans with slam_toolbox |
 | `map:=$HOME/robot_ws/maps/lab.yaml` | Load an existing camera map and initialize AMCL at the mapping spawn |
 | `planner:=hybrid` | Forward Hybrid A* paths with flat footprint |
-| `hallway:=false` | Closed lab |
+| `layout:=mse_lab_approx` | Default. Walls and floors from [`layouts/mse_lab_approx.yaml`](../robot_simulation/layouts/mse_lab_approx.yaml) around the unchanged lab: loop hallway, room 150, room 142 with a 2 m double door. `layout:=''` restores the fixed hallway below. |
+| `hallway:=false` | Closed lab (with `layout:=''`) |
+| `shadows:=false` | Turn off the default sun shadows to gain GUI frame rate |
+| `people:='x,y,yaw;x,y,yaw'` | Kinematic person bodies. Default `auto` is one past the hallway end, `''` is none. A person inside the rolling-mill room is refused. |
 | `camera_batch:=false` | Compare against native Gazebo physics rays; same sampling grid, much slower in the detailed room |
 | [`software_gl:=auto`](#wsl-rendering) | Select graphics automatically. Use `1` for software GL or `0` to clear a shell software flag. |
 

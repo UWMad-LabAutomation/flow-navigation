@@ -108,6 +108,17 @@ joints at zero. It preserves the floor and wheel friction. Use
 above-floor obstacles reaching below 1.75 m. All 1,570 original collision shapes
 contribute. Grouping small fittings over occupied cells reduces CPU work but
 may change individual camera hits. `full_collisions:=true` keeps separate shapes.
+Hallway and layout walls and floors reuse the lab's cmu and concrete textures at the same scale.
+[`layout.py`](robot_simulation/layout.py) builds them from a plan in metres (east, north, origin
+at the lab door) and rotates it so plan west is lab south. The lab, its docks and rail heights
+stay where they are. Gaps between spaces become 0.1 m walls, and `openings` cut doors.
+The middle rooms use explicit wall lines (chamfers, a V notch, partitions) with glass windows,
+a pillar, and a ceiling with light panels, all by default. `show_ceiling:=true` roofs every
+space. Glass is solid to the sensors. The launch views show plan north up.
+[`person.py`](robot_simulation/person.py) builds a 1.71 m, 70 kg kinematic person from
+cylinders, a box and a sphere (the batched camera has no capsule support), refuses poses
+in the rolling-mill room, and `person_keepout.txt` in the launch directory gives that
+rectangle for a future walker. Gazebo-side motion is not yet verified.
 The generated lab uses a 5 ms physics step (200 Hz), an integer multiple of
 the IMU, EKF and wheel-odometry rates. The source world and maze retain 1 ms.
 The launch prints temporary SDF, map and view paths.

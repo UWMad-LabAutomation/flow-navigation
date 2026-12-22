@@ -10,7 +10,9 @@ from pathlib import Path
 import xml.etree.ElementTree as ET
 
 import numpy as np
-from robot_simulation.hallway import add_hallway, FLOOR, WALL
+from robot_simulation.hallway import add_hallway, FLOOR
+from robot_simulation.layout import add_layout, CEILING, GLASS, load_layout, PANEL
+from robot_simulation.person import check_person, person_model, room_keepout
 from scipy.spatial import ConvexHull
 from scipy.spatial.transform import Rotation
 
@@ -19,6 +21,7 @@ RESOLUTION = 0.05
 HEIGHT = 2.0
 BANDS = ((1, 0., .35), (2, .35, .88), (4, .88, HEIGHT))
 URDF = 'stanat_ta315_2hi.urdf'
+CEILING_MESHES = {'meshes/ceiling.obj', 'meshes/mill_static__c_fffff7ff.obj'}
 CORNERS = np.array(list(itertools.product((-1, 1), repeat=3)))
 
 
@@ -117,10 +120,23 @@ def add_geometry(link, source, pose, assets, name):
             ET.SubElement(target, 'uri').text = path.as_uri()
         else:
             ET.SubElement(target, key).text = value
-    if source.tag == 'visual' and source.get('name') == WALL:
+    if source.tag != 'visual':
+        return
+    name = source.get('name')
+    if shape.get('filename') in CEILING_MESHES or name in (CEILING, PANEL, GLASS):
+        # A ceiling would shadow the whole room from the overhead sun.
+        ET.SubElement(item, 'cast_shadows').text = 'false'
+    if name == GLASS:
+        ET.SubElement(item, 'transparency').text = '0.75'
         material = ET.SubElement(item, 'material')
-        for key in ('ambient', 'diffuse'):
-            ET.SubElement(material, key).text = '0.5 0.5 0.5 1'
+        ET.SubElement(material, 'ambient').text = '0.6 0.75 0.85 1'
+        ET.SubElement(material, 'diffuse').text = '0.6 0.75 0.85 1'
+        ET.SubElement(material, 'specular').text = '0.9 0.9 0.9 1'
+    elif name == PANEL:
+        material = ET.SubElement(item, 'material')
+        for key, value in (('ambient', '0.9 0.9 0.85 1'), ('diffuse', '0.9 0.9 0.85 1'),
+                           ('emissive', '1 1 0.92 1')):
+            ET.SubElement(material, key).text = value
 
 
 def _group_hardware(room, parts, grid, origin, layers):
@@ -158,7 +174,7 @@ def _group_hardware(room, parts, grid, origin, layers):
 
 
 def generate_lab(worlds, output, spawn, show_ceiling=False, full_collisions=False,
-                 hallway=False):
+                 hallway=False, shadows=True, people=(), layout=None):
     """Generate a private per-launch world and map without changing imported assets."""
     worlds = Path(worlds).resolve()
     assets = worlds / 'lab_twin'
@@ -170,7 +186,12 @@ def generate_lab(worlds, output, spawn, show_ceiling=False, full_collisions=Fals
     transforms = link_transforms(robot)
     output = Path(output)
     output.mkdir(parents=True, exist_ok=True)
-    if hallway:
+    if layout:
+        # The layout supplies everything outside the lab, in place of the fixed hallway.
+        add_hallway(robot.getroot(), assets, output, corridor=False)
+        add_layout(robot.getroot().find("link[@name='mill_static']"), assets, output,
+                   load_layout(worlds, layout), show_ceiling)
+    elif hallway:
         add_hallway(robot.getroot(), assets, output)
     ET.register_namespace('gz', 'http://gazebosim.org/schema')
     tree = ET.parse(worlds / 'flow_base.sdf')
@@ -181,6 +202,15 @@ def generate_lab(worlds, output, spawn, show_ceiling=False, full_collisions=Fals
     physics = world.find('physics')
     physics.set('name', '5ms')
     physics.find('max_step_size').text = '0.005'
+    if shadows:
+        # Slightly off-vertical sun so objects throw readable shadows. Lower ambient
+        # light keeps them visible. Sensors use physics rays, so this is only for looks.
+        world.find('scene/ambient').text = '0.45 0.45 0.45 1'
+        world.find('scene/shadows').text = 'true'
+        sun = world.find("light[@name='sun']")
+        sun.find('cast_shadows').text = 'true'
+        sun.find('direction').text = '0.3 0.2 -1'
+        sun.find('diffuse').text = '0.9 0.9 0.9 1'
     # The imported floor slab replaces the template plane. Preserve wheel friction.
     ground = world.find("model[@name='ground_plane']")
     surface = ground.find('link/collision/surface')
@@ -196,8 +226,8 @@ def generate_lab(worlds, output, spawn, show_ceiling=False, full_collisions=Fals
         for kind in ('visual', 'collision'):
             for i, source in enumerate(link.findall(kind)):
                 shape = source.find('geometry')[0]
-                if not show_ceiling and kind == 'visual' and shape.get('filename') in {
-                        'meshes/ceiling.obj', 'meshes/mill_static__c_fffff7ff.obj'}:
+                if (not show_ceiling and kind == 'visual'
+                        and shape.get('filename') in CEILING_MESHES):
                     continue
                 pose = frame @ transform(source)
                 name = f"{link.get('name')}_{kind}_{i}"
@@ -216,6 +246,7 @@ def generate_lab(worlds, output, spawn, show_ceiling=False, full_collisions=Fals
                         parts.append((link.get('name'), room[-1], vertices))
     if floor is None:
         raise ValueError('Missing lab floor')
+    floor_room = floor
     floor = np.vstack([floor, *extension])
     grid, origin = occupancy((xyz for _, _, xyz in parts), floor)
     # Keep the complete /map for localization. Bits identify occupied height bands.
@@ -238,6 +269,11 @@ def generate_lab(worlds, output, spawn, show_ceiling=False, full_collisions=Fals
             lo, hi = low.copy(), high.copy()
             lo[axis], hi[axis], hi[2] = side - .0001, side + .0001, HEIGHT
             bounds.append(('floor_edge', lo, hi))
+    keepout = room_keepout(floor_room)
+    for i, pose in enumerate(people):
+        check_person(pose, keepout, grid, origin, RESOLUTION, spawn)
+        world.append(person_model(f'person_{i}', pose))
+    (output / 'person_keepout.txt').write_text(' '.join(map(str, keepout)) + '\n')
     x, y, yaw = spawn
     base = world.find("model[@name='flow_base']")
     z = base.findtext('pose').split()[2]

@@ -4,6 +4,7 @@
 """Open the lab door into a 1.5 m wide hallway with four turns and an open far end."""
 
 from itertools import product
+import re
 import xml.etree.ElementTree as ET
 
 import numpy as np
@@ -29,6 +30,12 @@ _DOOR_PARTS = {
     'meshes/chrome_box4.obj',
 }
 _WALL_MESH = 'meshes/wall_front.obj'
+# Tile sizes that reproduce the lab's own cmu wall and concrete floor mapping, in metres.
+_CMU_TILE = 1.6
+_CMU_V_PER_M = 0.25 / 3.0
+_FLOOR_TILE = (0.8410, 0.6663)
+# World point at the lab floor's texture origin (u = 0) and its top edge (v = 1).
+_FLOOR_ORIGIN = (-3.4, 1.974)
 _TRIM_MESH = 'meshes/mill_static__c_1f1f1fff.obj'
 
 
@@ -75,13 +82,97 @@ def wall_rectangles():
     return walls
 
 
-def _box(link, kind, low, high, name=None):
+def box(link, kind, low, high, name=None):
     """Append an axis-aligned URDF box between two opposite corners."""
     item = ET.SubElement(link, kind, name=name or 'hallway')
     center = (np.array(low) + high) / 2
     ET.SubElement(item, 'origin', xyz=' '.join(map(str, center.round(5))), rpy='0 0 0')
     size = ' '.join(map(str, np.subtract(high, low).round(5)))
     ET.SubElement(ET.SubElement(item, 'geometry'), 'box', size=size)
+
+
+def local_material(assets, output, material):
+    """
+    Copy a lab material next to the generated meshes, with textures beside it.
+
+    The OBJ loader resolves a material's textures against the mesh's own folder, so the
+    lab's ../textures path would not be found from the launch directory.
+    """
+    target = output / f'{material}.mtl'
+    if target.exists():
+        return
+    if not (output / 'textures').exists():
+        (output / 'textures').symlink_to((assets / 'textures').resolve(), True)
+    text = (assets / 'meshes' / f'{material}.mtl').read_text()
+    text = re.sub(r'(map_\w+\s+)\S*?([^/\s]+)\s*$',
+                  lambda m: m.group(1) + 'textures/' + m.group(2), text, flags=re.M)
+    target.write_text(text)
+
+
+def cmu_uv(point, normal):
+    """Map a wall point to the lab's cmu strip, continuing across adjoining walls."""
+    along = point[0] if abs(normal[1]) > .5 or abs(normal[2]) > .5 else point[1]
+    return along / _CMU_TILE, .75 + point[2] * _CMU_V_PER_M
+
+
+def floor_uv(point, normal):
+    """Map a floor point to the lab's concrete tiling in world coordinates."""
+    return ((point[0] - _FLOOR_ORIGIN[0]) / _FLOOR_TILE[0],
+            1 + (point[1] - _FLOOR_ORIGIN[1]) / _FLOOR_TILE[1])
+
+
+def textured_box(link, assets, output, kind, low, high, material, uv, name=None,
+                 center=None, yaw=0.0):
+    """
+    Add a visual box whose UVs follow the lab's material scale, not one stretch per face.
+
+    Without a centre, low and high are world corners. With one, they are corners in the box's
+    own frame, which is turned by yaw about the centre.
+    """
+    low, high = np.array(low, float), np.array(high, float)
+    origin = (low + high) / 2 if center is None else np.array(center, float)
+    shift = origin if center is None else 0.0
+    local_material(assets, output, material)
+    lines = [f'mtllib {material}.mtl', f'usemtl {material}']
+    index = 1
+    for axis in range(3):
+        for sign in (-1, 1):
+            normal = np.zeros(3)
+            normal[axis] = sign
+            lines.append('vn ' + ' '.join(map(str, normal)))
+    for axis in range(3):
+        for sign in (-1, 1):
+            normal = np.zeros(3)
+            normal[axis] = sign
+            u, v = [(axis + 1) % 3, (axis + 2) % 3]
+            corners = []
+            for a, b in ((0, 0), (1, 0), (1, 1), (0, 1)):
+                point = np.where(np.arange(3) == axis, high if sign > 0 else low, low)
+                point[u] = (low, high)[a][u]
+                point[v] = (low, high)[b][v]
+                corners.append(point)
+            if sign < 0:
+                corners.reverse()
+            for point in corners:
+                lines.append('v ' + ' '.join(f'{c:.5f}' for c in point - shift))
+                lines.append('vt %.5f %.5f' % uv(point, normal))
+            face = axis * 2 + (sign > 0) + 1
+            lines.append('f ' + ' '.join(f'{index + i}/{index + i}/{face}' for i in range(4)))
+            index += 4
+    path = output / f'{material}_{len(list(output.glob(material + "_*.obj")))}.obj'
+    path.write_text('\n'.join(lines) + '\n')
+    item = ET.SubElement(link, kind, name=name or material)
+    ET.SubElement(item, 'origin', xyz=' '.join(map(str, origin.round(5))), rpy=f'0 0 {yaw:.6f}')
+    ET.SubElement(ET.SubElement(item, 'geometry'), 'mesh', filename=str(path))
+
+
+def oriented_box(link, kind, center, size, yaw, name):
+    """Append a URDF box centred at a point and turned about the vertical axis."""
+    item = ET.SubElement(link, kind, name=name)
+    ET.SubElement(item, 'origin', xyz=' '.join(map(str, np.round(center, 5))),
+                  rpy=f'0 0 {yaw:.6f}')
+    ET.SubElement(ET.SubElement(item, 'geometry'), 'box',
+                  size=' '.join(map(str, np.round(size, 5))))
 
 
 def _trim_without_doorway(assets, output):
@@ -98,15 +189,21 @@ def _trim_without_doorway(assets, output):
                 removed += 1
                 continue
         elif line.startswith('mtllib '):
-            line = 'mtllib ' + str(source.parent / line.split(None, 1)[1])
+            local_material(assets, output, line.split(None, 1)[1].removesuffix('.mtl'))
+            line = 'mtllib ' + line.split(None, 1)[1]
         kept.append(line)
     path = output / 'trim_open.obj'
     path.write_text('\n'.join(kept) + '\n')
     return path, removed
 
 
-def add_hallway(robot, assets, output):
-    """Edit the parsed lab model in memory. The imported files stay untouched."""
+def add_hallway(robot, assets, output, corridor=True):
+    """
+    Open the lab door in memory. The imported files stay untouched.
+
+    With corridor=False only the door and the lab's south wall are rebuilt, for a layout
+    that supplies everything outside the lab.
+    """
     link = robot.find("link[@name='mill_static']")
     removed = {'door': 0, 'wall': 0, 'baseboard': 0}
     for item in list(link):
@@ -138,18 +235,23 @@ def add_hallway(robot, assets, output):
 
     west, east = -3.4, 1.65
     for x0, x1 in ((west, DOOR_X[0]), (DOOR_X[1], east)):
-        for kind in ('visual', 'collision'):
-            _box(link, kind, (x0, OUTER_Y, 0), (x1, INNER_Y, 3.0))
-        _box(link, 'collision', (x0, INNER_Y - .004, 0), (x1, INNER_Y + .004, .1))
-        _box(link, 'visual', (x0, INNER_Y - .004, 0), (x1, INNER_Y + .004, .1))
+        box(link, 'collision', (x0, OUTER_Y, 0), (x1, INNER_Y, 3.0))
+        textured_box(link, assets, output, 'visual', (x0, OUTER_Y, 0), (x1, INNER_Y, 3.0),
+                     'cmu', cmu_uv)
+        box(link, 'collision', (x0, INNER_Y - .004, 0), (x1, INNER_Y + .004, .1))
+        box(link, 'visual', (x0, INNER_Y - .004, 0), (x1, INNER_Y + .004, .1))
+    if not corridor:
+        return
     for x0, y0, x1, y1 in wall_rectangles():
-        for kind in ('visual', 'collision'):
-            _box(link, kind, (x0, y0, 0), (x1, y1, WALL_HEIGHT), WALL)
+        box(link, 'collision', (x0, y0, 0), (x1, y1, WALL_HEIGHT), WALL)
+        textured_box(link, assets, output, 'visual', (x0, y0, 0), (x1, y1, WALL_HEIGHT),
+                     'cmu', cmu_uv)
     lowest = min(r[1] for r in wall_rectangles())
     # Floor south of the lab and down both sides of it, so the outside is drivable.
     left, right = -3.5 - MARGIN, 1.75 + MARGIN
     for x0, y0, x1, y1 in (
             (left, lowest - MARGIN, right, INNER_Y),
             (left, INNER_Y, west, 2.2), (east, INNER_Y, right, 2.2)):
-        for kind in ('visual', 'collision'):
-            _box(link, kind, (x0, y0, -.01), (x1, y1, 0), FLOOR)
+        box(link, 'collision', (x0, y0, -.01), (x1, y1, 0), FLOOR)
+        textured_box(link, assets, output, 'visual', (x0, y0, -.01), (x1, y1, 0),
+                     'floor', floor_uv)

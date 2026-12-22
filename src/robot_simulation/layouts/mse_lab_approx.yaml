@@ -1,0 +1,119 @@
+# Approximate MSE first-floor layout traced from a hand-marked floor plan (mse_lab_v1).
+#
+# Plan frame in metres: East is +x, North is +y. The origin is the centre of the lab
+# door on the outside face of the current lab's west wall. The generator rotates this
+# plan onto the fixed lab (plan west is lab south), so docks and rail heights stay valid.
+# Scale: the 1 m doors in the sketch, cross-checked against the lab's own size.
+# Rectangles are [east_min, north_min, east_max, north_max]. Gaps of 0.1 m between
+# neighbouring spaces become 0.1 m walls, and openings cut the doors through them.
+wall_thickness: 0.1
+wall_height: 3.0
+
+# Free floor. The loop hallways are 2.4 m wide: a person (0.56 m across the arms) plus
+# the robot's 0.76 m travel envelope, 0.5 m between them and 0.5 m of clearance.
+spaces:
+  north_hall:    [-12.2, 10.5, 5.6, 12.9]
+  nw_lobby:      [-12.2, 9.1, -8.2, 10.5]
+  west_hall:     [-10.6, 3.6, -8.2, 9.1]
+  sw_lobby:      [-11.6, 2.4, -8.2, 3.6]
+  south_hall:    [-11.6, 0.0, -3.8, 2.4]
+  room_150:      [-3.7, -3.5, 0.0, 2.4]
+  vestibule_142: [0.2, 1.95, 3.0, 10.4]
+  room_142:      [3.1, 1.95, 7.7, 10.4]
+  # Floor under the middle rooms and the corner gaps the chamfers open up. Its walls are
+  # the explicit lines below, not the automatic ones.
+  inner_block:   [-8.2, 2.4, 0.2, 10.5]
+
+# Solid blocks: the closet in room 150.
+solids:
+  closet_150A:   [-2.35, 1.0, 0.0, 2.4]
+
+# Wall lines of the middle rooms as [east, north] points. The outline has chamfered
+# corners and a V notch in its north face. The partitions split it into rooms 116, 122
+# (two), 142 and 129, which have no doors, only windows.
+walls:
+  outline:
+    closed: true
+    points: [[-6.75, 10.45], [-3.6, 10.45], [-2.9, 9.4], [-1.5, 10.45], [0.15, 10.45],
+             [0.15, 2.45], [-7.0, 2.45], [-8.15, 3.75], [-8.15, 9.05]]
+  partitions:
+    closed: false
+    points: [[-8.15, 6.4], [0.15, 6.4]]
+  partition_116:
+    closed: false
+    points: [[-5.5, 10.45], [-5.5, 6.4]]
+  partition_122:
+    closed: false
+    points: [[-2.9, 9.4], [-2.9, 6.4]]
+  partition_129:
+    closed: false
+    points: [[-5.1, 6.4], [-5.1, 2.45]]
+
+# Windows [east, north, width] snapped to the nearest wall line. Glass is solid to the
+# sensors, so the robot cannot see through it.
+# Cuts the hallway's outer corners where the lobbies step out, like the block's chamfers.
+# Each is a free square, so its walls are dropped, and a diagonal wall closes it.
+corner_cuts:
+  - square: [-11.8, 8.1, -10.6, 9.1]
+    line: [[-10.6, 7.9], [-11.8, 9.1]]
+  - square: [-11.6, 3.6, -10.6, 4.6]
+    line: [[-10.6, 4.6], [-11.6, 3.6]]
+
+# A double doorway across the south hall, before the door into room 150: a 2 m opening
+# cut by 'doorways' below, with a lintel.
+hall_walls:
+  hall_double_door:
+    closed: false
+    points: [[-4.7, 0.0], [-4.7, 2.4]]
+
+# Frames (lintel and trim) above these openings at the lab door's own height.
+headers: [lab_door, room_150_door, double_door, room_142_gap]
+door_height: 2.14
+
+window_sill: 0.9
+window_head: 2.1
+windows:
+  - [-6.1, 10.45, 1.0]
+  - [-4.55, 10.45, 1.2]
+  - [-0.7, 10.45, 1.0]
+  - [-8.15, 8.2, 1.2]
+  - [-8.15, 5.0, 1.2]
+  - [-6.05, 2.45, 1.2]
+  - [-3.0, 2.45, 1.2]
+  - [0.15, 8.2, 1.2]
+  - [0.15, 5.0, 1.2]
+
+# A structural pillar in the north-west lobby (square, turned 45 degrees like the plan).
+pillars:
+  - {center: [-9.2, 10.0], size: 0.3, yaw_deg: 45}
+
+# Ceiling light panels [east, north], one per middle room. The middle rooms are roofed by
+# default. show_ceiling:=true roofs everything.
+lights:
+  - [-6.8, 8.4]
+  - [-4.2, 8.0]
+  - [-1.35, 8.0]
+  - [-6.6, 4.4]
+  - [-2.5, 4.4]
+
+# Doorways and wider gaps, cut through the walls between spaces.
+openings:
+  room_150_door: [-3.85, 1.2, -3.65, 2.2]    # 1 m from the south hall into room 150
+  lab_door:      [-0.1, -0.5, 0.25, 0.5]     # the lab's own 1 m door
+  double_door:   [0.45, 10.35, 2.45, 10.55]  # 2 m, north hall into room 142
+  room_142_gap:  [2.95, 4.9, 3.15, 7.7]      # 2.8 m gap in the partition
+
+# Default person [east, north, yaw] in the plan frame, standing in the north hall.
+people: [[-6.0, 11.7, 0.0]]
+
+# Closed doors from the lab's own door model, on the chamfered walls of the middle rooms
+# [east, north, width]. These rooms are never entered.
+doors:
+  - [-7.45, 9.75, 1.0]
+  - [-7.575, 3.1, 1.0]
+  - [-3.25, 9.925, 1.0]
+  - [-2.2, 9.925, 1.0]
+
+# Open doorways through a wall line, with a lintel [east, north, width].
+doorways:
+  - [-4.7, 1.2, 2.0]
