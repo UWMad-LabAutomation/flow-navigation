@@ -1,0 +1,11 @@
+# Python 3.12. FlowBaseClient imports the controller even with no motors.
+crcmod-plus==2.3.1
+dm-env==1.6
+numpy==2.2.6
+# Simulation transport. 3.7.3 can busy-spin on an empty client send queue.
+portal==3.8.4
+pydantic==2.14.4
+python-can==4.5.0
+threadpoolctl==3.6.0
+tyro==1.0.15
+# Ruckig is built from the upstream lockfile sdist by setup_i2rt.sh.

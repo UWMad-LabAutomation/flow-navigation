@@ -12,10 +12,13 @@ setup(
         ('share/' + package_name, ['package.xml']),
     ],
     install_requires=['setuptools'],
+    entry_points={'console_scripts': [
+        'flow_base_bridge = robot_bringup.flow_base_bridge:main',
+    ]},
     zip_safe=True,
     maintainer='Zach Gaier',
     maintainer_email='zachgaier5@gmail.com',
-    description='Reserved for LinearBot hardware bringup.',
+    description='LinearBot hardware bringup: protocol, watchdogs, config, rail adapter.',
     license='Apache-2.0',
     extras_require={
         'test': [

@@ -37,6 +37,11 @@ class InertialMeasurements(Node):
     def __init__(self):
         """Subscribe to raw bridges and supply EKF input topics."""
         super().__init__('inertial_measurements')
+        self.drive = None
+        python = self.declare_parameter('swerve_python', '').value
+        if python:
+            from robot_simulation.swerve_io import DriveIO
+            self.drive = DriveIO(self, python)
         self.imu_pub = self.create_publisher(Imu, '/camera/imu', 10)
         self.wheel_pub = self.create_publisher(Odometry, '/wheel/odometry', 10)
         self.imu_sub = self.create_subscription(
@@ -62,6 +67,8 @@ def main(args=None):
     except KeyboardInterrupt:
         pass
     finally:
+        if node.drive:
+            node.drive.close()
         node.destroy_node()
         if rclpy.ok():
             rclpy.shutdown()

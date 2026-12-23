@@ -47,13 +47,17 @@ def _generate_and_launch(context):
         seed=seed,
     )
 
+    localization = LaunchConfiguration('localization').perform(context)
     navigation_launch = IncludeLaunchDescription(
         PythonLaunchDescriptionSource(
             os.path.join(navigation_share, 'launch', 'navigation_launch.py')),
         launch_arguments={
             'map': str(artifacts['map']),
             'planner': LaunchConfiguration('planner'),
-            'set_initial_pose': 'true',
+            'drive': LaunchConfiguration('drive'),
+            'localization': localization,
+            'swerve_profile': LaunchConfiguration('swerve_profile'),
+            'set_initial_pose': 'true' if localization == 'amcl' else 'false',
             'initial_x': str(artifacts['start'][0]),
             'initial_y': str(artifacts['start'][1]),
             'world': str(artifacts['world']),

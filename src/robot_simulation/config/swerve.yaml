@@ -1,0 +1,30 @@
+# i2rt main, flow_base_controller.py, caster_steering_check.py and linear_rail_controller.py.
+revision: 4d4c8e33324078a65211ec181ff93b54d2da5e93
+port: 11323
+frequency: 200  # nominal Ruckig rate. Simulation uses a fixed 5 ms step.
+caster_x: [-0.2, 0.2, 0.2, -0.2]
+caster_y: [0.2, 0.2, -0.2, -0.2]
+trail: -0.020
+lateral_offset: 0.0
+radius: 0.05
+axis_sign: [1, 1, 1]
+flip_rate: 12.56  # rad/s, upstream RUNAWAY_RATE (approximately 720 deg/s)
+timeout: 0.25
+rail_timeout: 0.25
+stroke: 1.0  # upstream class default, replaced by imported stroke for the layered lab
+profiles:
+  shipped_launch:
+    velocity: [1.0, 1.0, 3.141592653589793]
+    acceleration: [0.8, 0.8, 3.0]
+  class_defaults:
+    velocity: [0.5, 0.5, 1.57]
+    acceleration: [0.25, 0.25, 0.79]
+# Simulation assumptions only. No physical calibration is implied.
+rail_speed: 0.10  # workspace cap, also used for simulated homing
+faults:
+  noise: 0.0         # encoder rate standard deviation in rad/s
+  scale_error: 0.0   # fractional encoder error
+  delay: 0.0         # RPC delay in wall seconds
+  caster_stall: -1   # zero-based index or -1 to disable
+  link_drop: false   # suppress RPC replies and ignore commands
+  server_exit: 0.0   # seconds after startup, zero disables
