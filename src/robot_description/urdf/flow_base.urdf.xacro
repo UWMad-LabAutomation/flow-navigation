@@ -176,14 +176,11 @@
   </joint>
 
   <link name="camera_link">
-    <visual>
+    <visual name="gemini_335l_body">
       <origin xyz="0 0 0" rpy="0 0 0" />
       <geometry>
-        <box size="${camera_depth} ${camera_width} ${camera_height}" />
+        <mesh filename="package://robot_description/meshes/gemini_335l.dae" />
       </geometry>
-      <material name="camera_silver">
-        <color rgba="0.65 0.65 0.68 1.0" />
-      </material>
     </visual>
     <collision>
       <origin xyz="0 0 0" rpy="0 0 0" />

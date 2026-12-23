@@ -163,7 +163,8 @@ def main(proc=Path('/proc')):
 
     print('\nProcess environments (settings alone cannot confirm a live renderer)')
     show_processes(proc)
-    print('\nSensing: cpu_camera uses CPU physics rays for PointCloud2 regardless of GUI GL.')
+    print('\nThe depth camera selects CUDA or CPU rays independently of GUI OpenGL.')
+    print('Check the Gazebo server log for "FLOW CUDA camera" and "first frame complete".')
 
 
 if __name__ == '__main__':

@@ -1,0 +1,4 @@
+// Copyright 2026 Zach Gaier
+// Licensed under the Apache License, Version 2.0.
+constexpr const char *scene = R"src(@SCENE@)src";
+constexpr const char *kernel = R"src(@KERNEL@)src";

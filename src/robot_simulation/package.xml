@@ -19,7 +19,8 @@
   <exec_depend>rosgraph_msgs</exec_depend>
   <exec_depend>pointcloud_to_laserscan</exec_depend>
   <exec_depend>robot_description</exec_depend>
-  <exec_depend>robot_cpu_camera</exec_depend>
+  <exec_depend>robot_clock_relay</exec_depend>
+  <exec_depend>robot_gpu_camera</exec_depend>
   <exec_depend>robot_state_publisher</exec_depend>
   <exec_depend>robot_state_estimation</exec_depend>
   <exec_depend>rclpy</exec_depend>

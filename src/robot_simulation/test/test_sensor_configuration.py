@@ -23,8 +23,20 @@ def description(**pose):
     return xacro.process_file(str(DESCRIPTION), mappings=pose).toxml()
 
 
+def test_swerve_actuator_patch():
+    """Only the generated swerve world bypasses the second acceleration limiter."""
+    drive = "world/model/plugin[@name='gz::sim::systems::MecanumDrive']"
+    world = configure_sensor_world(WORLD, description(), swerve=True)
+    patched = ET.parse(world).find(drive)
+    original = ET.parse(WORLD).find(drive)
+    assert patched.findtext('topic') == '/model/flow_base/swerve_cmd_vel'
+    assert original.findtext('topic') == '/model/flow_base/cmd_vel'
+    for name in ('min_acceleration', 'max_acceleration'):
+        assert patched.find(name) is None and original.find(name) is not None
+
+
 def test_camera_pose_and_fov_follow_arguments():
-    """The CPU camera must use the same pose as TF, including height and pitch."""
+    """The depth camera must use the same pose as TF, including height and pitch."""
     robot_xml = description(camera_x='0.15', camera_z='1.4', camera_pitch='0.3')
     configured = configure_sensor_world(
         WORLD, robot_xml, horizontal_fov=90, vertical_fov=60, fps=15, batch_rays=True)
@@ -35,9 +47,11 @@ def test_camera_pose_and_fov_follow_arguments():
     assert ground_frame.get('relative_to') == '__model__'
     assert [float(value) for value in ground_frame.text.split()] == [0, 0, -0.08, 0, 0, 0]
     assert [float(value) for value in frame.text.split()] == [0.15, 0, 1.4, 0, 0.3, 0]
-    size = tree.findtext("world/model/link/visual[@name='gemini_335l_body']/geometry/box/size")
-    assert [float(value) for value in size.split()] == [0.027, 0.124, 0.029]
-    plugin = tree.find("world/model/plugin[@name='robot_cpu_camera::CpuCamera']")
+    uri = tree.findtext("world/model/link/visual[@name='gemini_335l_body']/geometry/mesh/uri")
+    assert uri.endswith('/meshes/gemini_335l.dae')
+    collision = ET.fromstring(robot_xml).find("link[@name='camera_link']/collision/geometry/box")
+    assert [float(v) for v in collision.get('size').split()] == [.027, .124, .029]
+    plugin = tree.find("world/model/plugin[@name='robot_gpu_camera::GpuCamera']")
     assert math.degrees(float(plugin.findtext('vfov'))) == pytest.approx(60)
     assert float(plugin.findtext('update_rate')) == 15
     assert plugin.findtext('batch_rays') == 'true'
@@ -100,7 +114,7 @@ def test_cpu_camera_preserves_world_without_rendered_sensors(tmp_path):
     assert [float(v) for v in floor.findtext('pose').split()] == [0, 0, -0.1, 0, 0, 0]
     original_floor = before.find("world/model[@name='ground_plane']/link/collision/geometry/plane")
     assert original_floor is not None
-    plugin = tree.find("world/model/plugin[@name='robot_cpu_camera::CpuCamera']")
+    plugin = tree.find("world/model/plugin[@name='robot_gpu_camera::GpuCamera']")
     assert plugin.findtext('batch_rays') == 'false'
     assert plugin is not None
     assert plugin.findtext('width') == '80'

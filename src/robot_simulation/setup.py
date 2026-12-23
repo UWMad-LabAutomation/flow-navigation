@@ -24,6 +24,7 @@ setup(
         *[(os.path.join('share', package_name, root),
            [os.path.join(root, name) for name in files])
           for root, _, files in os.walk('worlds/props') if files],
+        (os.path.join('share', package_name, 'config'), glob('config/*.yaml')),
         (os.path.join('share', package_name, 'layouts'), glob('layouts/*.yaml')),
         (os.path.join('share', package_name), ['README.md']),
     ],
@@ -40,6 +41,7 @@ setup(
     },
     entry_points={
         'console_scripts': [
+            'clock_relay = robot_simulation.clock_relay:main',
             'inertial_measurements = robot_simulation.inertial_measurements:main',
             'generate_maze = robot_simulation.maze_generator:main',
         ],

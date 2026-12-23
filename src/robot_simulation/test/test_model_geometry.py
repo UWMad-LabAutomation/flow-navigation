@@ -191,7 +191,7 @@ def test_default_camera_frustum_clears_structure_and_uses_tf_pose(robot):
     world = ET.parse(configure_sensor_world(
         WORLD, ET.tostring(robot, encoding='unicode'), imu_enabled=True))
     model = world.find("world/model[@name='flow_base']")
-    plugin = model.find("plugin[@name='robot_cpu_camera::CpuCamera']")
+    plugin = model.find("plugin[@name='robot_gpu_camera::GpuCamera']")
     mount = robot.find("joint[@name='base_link_to_camera_link']/origin")
     position, orientation = numbers(mount.get('xyz')), numbers(mount.get('rpy'))
     assert position == pytest.approx([0.3075, 0, 0.3205])
@@ -254,7 +254,7 @@ def test_travel_model(navigation_parameters):
     assert 'linear_lift_holder_0' in {v.get('name') for v in carriage.findall('visual')}
     assert 'base_0' in {v.get('name') for v in base.findall('visual')}
     assert [s.get('type') for s in model.iter('sensor')] == ['imu']
-    assert len(model.findall("plugin[@name='robot_cpu_camera::CpuCamera']")) == 1
+    assert len(model.findall("plugin[@name='robot_gpu_camera::GpuCamera']")) == 1
     assert len(model.findall("plugin[@name='gz::sim::systems::MecanumDrive']")) == 1
     assert len(chassis.findall('collision')) + len(rail.findall('collision')) == 25
     names = [e.get('name') for e in (*chassis, *rail) if e.get('name')]
@@ -313,5 +313,7 @@ def test_auto_without_private_assets(tmp_path):
     standalone.write_bytes(DESCRIPTION.read_bytes())
     robot = ET.fromstring(xacro.process_file(str(standalone)).toxml())
     assert robot.find("link[@name='arm_rail_link']") is not None
-    assert not robot.findall('.//mesh')
+    # The public Gemini visual is generated locally. No private mesh is needed.
+    assert [m.get('filename') for m in robot.findall('.//mesh')] == [
+        'package://robot_description/meshes/gemini_335l.dae']
     assert box_pose(robot, 'camera_link')[0] == pytest.approx([0.3075, 0, 0.3205])

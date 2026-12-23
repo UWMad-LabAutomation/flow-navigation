@@ -21,7 +21,7 @@ from launch_ros.actions import Node
 from robot_simulation.graphics_configuration import graphics_environment, is_software_gl
 from robot_simulation.sensor_configuration import (
     CAMERA_POSE_ARGUMENTS, configure_sensor_world, IMU_TOPIC,
-    POINTS_TOPIC, RAIL_COMMAND_TOPIC, sensor_launch_arguments,
+    POINTS_TOPIC, RAIL_COMMAND_TOPIC, sensor_launch_arguments, SWERVE_TOPIC,
 )
 import xacro
 
@@ -34,6 +34,9 @@ def _launch_simulation(context):
     if use_imu_text not in ('true', 'false'):
         raise ValueError('use_imu must be true or false')
     use_imu = use_imu_text == 'true'
+    swerve = LaunchConfiguration('drive').perform(context) == 'swerve'
+    depth_image = LaunchConfiguration('depth_image').perform(context) == 'true'
+    estimation = LaunchConfiguration('start_estimation').perform(context) == 'true'
     world_file = LaunchConfiguration('world').perform(context)
     pose = {name: LaunchConfiguration(name).perform(context)
             for name in CAMERA_POSE_ARGUMENTS}
@@ -52,7 +55,7 @@ def _launch_simulation(context):
         fps=float(LaunchConfiguration('camera_fps').perform(context)),
         ray_width=int(LaunchConfiguration('camera_ray_width').perform(context)),
         ray_height=int(LaunchConfiguration('camera_ray_height').perform(context)),
-        imu_enabled=use_imu,
+        imu_enabled=use_imu, swerve=swerve, depth_image=depth_image,
         batch_rays=LaunchConfiguration('camera_batch').perform(context) == 'true',
     )
     gui = LaunchConfiguration('gui').perform(context).lower()
@@ -75,16 +78,25 @@ def _launch_simulation(context):
         }.items(),
     )
 
-    bridge_arguments = [
-        world_clock + '@rosgraph_msgs/msg/Clock[gz.msgs.Clock',
-        '/model/flow_base/cmd_vel@geometry_msgs/msg/Twist@gz.msgs.Twist',
-        '/model/flow_base/odometry@nav_msgs/msg/Odometry[gz.msgs.Odometry',
-    ]
-    remappings = [
-        (world_clock, '/clock'),
-        ('/model/flow_base/cmd_vel', '/cmd_vel'),
-        ('/model/flow_base/odometry', '/wheel/odometry/raw' if use_imu else '/odom'),
-    ]
+    clock_rate = float(LaunchConfiguration('clock_rate').perform(context))
+    if not (clock_rate == 0 or 10 <= clock_rate <= 1000):
+        raise ValueError('clock_rate must be 0 (every step) or between 10 and 1000 Hz')
+    # With a relay the bridge feeds it, and it publishes the /clock that nodes use.
+    clock_topic = '/clock_raw' if clock_rate else '/clock'
+    bridge_arguments = [world_clock + '@rosgraph_msgs/msg/Clock[gz.msgs.Clock']
+    remappings = [(world_clock, clock_topic)]
+    if swerve:
+        bridge_arguments.append(SWERVE_TOPIC + '@geometry_msgs/msg/Twist]gz.msgs.Twist')
+        remappings.append((SWERVE_TOPIC, '/swerve/achieved'))
+    else:
+        bridge_arguments.extend([
+            '/model/flow_base/cmd_vel@geometry_msgs/msg/Twist@gz.msgs.Twist',
+            '/model/flow_base/odometry@nav_msgs/msg/Odometry[gz.msgs.Odometry',
+        ])
+        remappings.extend([
+            ('/model/flow_base/cmd_vel', '/cmd_vel'),
+            ('/model/flow_base/odometry', '/wheel/odometry/raw' if use_imu else '/odom'),
+        ])
     if ET.parse(configured_world).find(".//joint[@name='linear_rail']") is not None:
         # Joint coordinates: 0 is the exported travel pose. The rail controller
         # converts between these and the driver's 0-to-stroke metres.
@@ -94,8 +106,9 @@ def _launch_simulation(context):
             RAIL_COMMAND_TOPIC + '@std_msgs/msg/Float64]gz.msgs.Double',
         ])
         remappings.extend([(state_topic, '/joint_states'),
-                           (RAIL_COMMAND_TOPIC, '/rail/joint_command')])
-    if not use_imu:
+                           (RAIL_COMMAND_TOPIC, '/swerve/joint_position' if swerve
+                            else '/rail/joint_command')])
+    if not use_imu and not swerve:
         bridge_arguments.append('/model/flow_base/tf@tf2_msgs/msg/TFMessage[gz.msgs.Pose_V')
         remappings.append(('/model/flow_base/tf', '/tf'))
     bridge = Node(
@@ -124,6 +137,10 @@ def _launch_simulation(context):
         LogInfo(msg=f'FLOW generated world={configured_world}'),
         gz_sim, bridge, robot_state_publisher,
     ]
+    if clock_rate:
+        actions.append(Node(
+            package='robot_clock_relay', executable='clock_relay', name='clock_relay',
+            parameters=[{'rate': clock_rate}], output='screen'))
     graphics = graphics_environment(context.environment)
     if gui == 'true':
         effective_env = {**context.environment, **graphics}
@@ -148,6 +165,9 @@ def _launch_simulation(context):
                 arguments=[IMU_TOPIC + '@sensor_msgs/msg/Imu[gz.msgs.IMU'],
                 remappings=[(IMU_TOPIC, '/camera/imu/raw')],
                 parameters=[{'override_frame_id': 'camera_imu_frame'}], output='screen'),
+        ])
+    if estimation and (use_imu or swerve):
+        actions.extend([
             Node(
                 package='robot_simulation', executable='inertial_measurements',
                 parameters=[{'use_sim_time': True}], output='screen'),
@@ -157,10 +177,17 @@ def _launch_simulation(context):
                     'launch', 'state_estimation.launch.py')),
                 launch_arguments={'use_sim_time': 'true'}.items()),
         ])
-    plugin_lib = Path(get_package_prefix('robot_cpu_camera')) / 'lib'
-    if not (plugin_lib / 'libflow_cpu_camera.so').is_file():
-        raise RuntimeError('Build robot_cpu_camera with colcon before camera launch')
+    plugin_lib = Path(get_package_prefix('robot_gpu_camera')) / 'lib'
+    if not (plugin_lib / 'libflow_gpu_camera.so').is_file():
+        raise RuntimeError('Build robot_gpu_camera with colcon before camera launch')
     actions.insert(0, AppendEnvironmentVariable('GZ_SIM_SYSTEM_PLUGIN_PATH', str(plugin_lib)))
+    if depth_image:
+        # Keep image serialization and reliable display traffic off the clock/drive bridge.
+        actions.append(Node(
+            package='ros_gz_bridge', executable='parameter_bridge', name='depth_image_bridge',
+            arguments=['/camera/depth/image_raw@sensor_msgs/msg/Image[gz.msgs.Image',
+                       '/camera/depth/camera_info@sensor_msgs/msg/CameraInfo[gz.msgs.CameraInfo'],
+            output='screen'))
     # Harmonic's depth-camera cloud contains X-forward/Y-left/Z-up points,
     # even when optical_frame_id labels its messages. Correct only the
     # cloud header; the images and CameraInfo correctly use optical axes.
@@ -226,5 +253,7 @@ def generate_launch_description():
             description='SDF world file to load in Gazebo.',
         ),
         DeclareLaunchArgument('gz_gui_config', default_value=''),
+        DeclareLaunchArgument('drive', default_value='mecanum', choices=['mecanum', 'swerve']),
+        DeclareLaunchArgument('start_estimation', default_value='true', choices=['true', 'false']),
         OpaqueFunction(function=_launch_simulation),
     ])

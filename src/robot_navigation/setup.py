@@ -33,7 +33,9 @@ setup(
     },
     entry_points={
         'console_scripts': [
+            'depth_view = robot_navigation.depth_view:main',
             'dock_manager = robot_navigation.dock_manager:main',
+            'isaac_inputs = robot_navigation.isaac_inputs:main',
             'localization_scan = robot_navigation.localization_scan:main',
             'mode_manager = robot_navigation.mode_manager:main',
             'planar_velocity_limiter = robot_navigation.planar_velocity_limiter:main',

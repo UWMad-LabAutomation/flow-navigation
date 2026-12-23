@@ -16,8 +16,8 @@ from launch.substitutions import LaunchConfiguration
 SENSOR_ARGUMENTS = {
     'robot_model': ('auto', 'Select auto, lab_twin or simple fixed geometry.'),
     'use_imu': ('true', 'Fuse camera gyro with wheel odometry; false uses raw wheel odometry.'),
-    'camera_ray_width': ('80', 'CPU camera horizontal ray samples (not image resolution).'),
-    'camera_ray_height': ('45', 'CPU camera vertical ray samples (not image resolution).'),
+    'camera_ray_width': ('80', 'depth camera horizontal ray samples (not image resolution).'),
+    'camera_ray_height': ('45', 'depth camera vertical ray samples (not image resolution).'),
     'camera_x': ('0.3075', 'Camera center X with housing front flush to the carriage.'),
     'camera_y': ('0.0', 'Camera reference Y offset in metres.'),
     'camera_z': ('0.3205', 'Camera center height in metres on the FLOW deck.'),
@@ -27,10 +27,13 @@ SENSOR_ARGUMENTS = {
     'camera_hfov': ('90.0', 'Gemini 335L nominal depth horizontal field of view in degrees.'),
     'camera_vfov': ('65.0', 'Gemini 335L nominal depth vertical field of view in degrees.'),
     'camera_fps': ('30.0', 'Requested depth camera frames per simulated second.'),
-    'camera_batch': ('false', 'Cast CPU rays together against a live Bullet collision snapshot.'),
+    'camera_batch': ('false', 'Cast rays together against a live collision snapshot.'),
+    'depth_image': ('false', 'Publish optical depth and CameraInfo alongside navigation points.'),
     'camera_ground_distance': ('1.0', 'Ground distance beyond the front edge for auto pitch.'),
     'camera_near': ('0.25', 'Simulated near clip; Gemini 335L ideal-range minimum in metres.'),
     'camera_far': ('6.0', 'Simulated far clip; Gemini 335L ideal-range maximum in metres.'),
+    'clock_rate': ('0', 'Relay /clock at this many simulated Hz; 0 forwards every Gazebo '
+                        'step. 100 divides the 50, 20 and 10 Hz loops evenly.'),
     'gui': ('true', 'Open Gazebo GUI; false uses headless rendering.'),
 }
 CAMERA_POSE_ARGUMENTS = (
@@ -40,12 +43,14 @@ CAMERA_POSE_ARGUMENTS = (
 )
 POINTS_TOPIC = '/model/flow_base/camera/depth/image_raw/points'
 IMU_TOPIC = '/model/flow_base/camera/imu'
+SWERVE_TOPIC = '/model/flow_base/swerve_cmd_vel'
 RAIL_COMMAND_TOPIC = '/model/flow_base/rail/cmd_pos'
 
 
 def sensor_launch_arguments():
     """Declare the same sensor and mount arguments at every launch entry point."""
-    choices = {'robot_model': ['auto', 'lab_twin', 'simple'], 'camera_batch': ['true', 'false']}
+    choices = {'robot_model': ['auto', 'lab_twin', 'simple'], 'camera_batch': ['true', 'false'],
+               'depth_image': ['true', 'false']}
     return [
         DeclareLaunchArgument(
             name, default_value=default, description=description,
@@ -59,7 +64,7 @@ def sensor_launch_configurations():
     return {name: LaunchConfiguration(name) for name in SENSOR_ARGUMENTS}
 
 
-def _finite_cpu_floor(world):
+def _finite_floor(world):
     """Avoid DART's 2100 m plane box and its inaccurate Bullet ray intersections."""
     collision = world.find("model[@name='ground_plane']/link/collision")
     if collision is None:
@@ -69,17 +74,17 @@ def _finite_cpu_floor(world):
         return
     normal = [float(v) for v in plane.findtext('normal', '0 0 1').split()]
     if normal != [0, 0, 1]:
-        raise ValueError('CPU mode requires a +Z ground plane or explicit floor collision mesh')
+        raise ValueError('Depth rays require a +Z ground plane or explicit floor collision mesh')
     size = [float(v) for v in plane.findtext('size', '100 100').split()]
     if len(size) != 2 or not all(math.isfinite(v) and v > 0 for v in size):
-        raise ValueError('CPU floor requires two positive finite dimensions')
+        raise ValueError('Floor requires two positive finite dimensions')
     pose = collision.find('pose')
     if pose is None:
         pose = ET.SubElement(collision, 'pose')
         pose.text = '0 0 0 0 0 0'
     values = [float(v) for v in pose.text.split()]
     if len(values) != 6 or pose.get('rotation_format', 'euler_rpy') != 'euler_rpy':
-        raise ValueError('CPU floor collision pose must use six xyz/rpy values')
+        raise ValueError('Floor collision pose must use six xyz/rpy values')
     roll, pitch, yaw = values[3:]
     if pose.get('degrees', 'false').lower() == 'true':
         roll, pitch, yaw = map(math.radians, (roll, pitch, yaw))
@@ -196,11 +201,12 @@ def _apply_rail(model, robot, base_link='base_link'):
 def configure_sensor_world(world_path, robot_description,
                            horizontal_fov=90.0, near=0.25, far=6.0,
                            vertical_fov=65.0, fps=30.0,
-                           ray_width=80, ray_height=45, imu_enabled=False, batch_rays=False):
-    """Create a run-specific world with the CPU depth camera and matching camera TF."""
+                           ray_width=80, ray_height=45, imu_enabled=False, batch_rays=False,
+                           swerve=False, depth_image=False):
+    """Create a run-specific world with the depth camera and matching camera TF."""
     if (any(not isinstance(size, int) or size <= 0 for size in (ray_width, ray_height))
             or ray_width * ray_height > 1048576):
-        raise ValueError('CPU camera ray dimensions must be positive; at most 1048576 rays')
+        raise ValueError('depth camera ray dimensions must be positive; at most 1048576 rays')
     if not all(math.isfinite(value)
                for value in (horizontal_fov, vertical_fov, near, far, fps)):
         raise ValueError('camera FOV, clipping distances, and FPS must be finite')
@@ -280,22 +286,24 @@ def configure_sensor_world(world_path, robot_description,
     origin = body.find('origin')
     ET.SubElement(visual, 'pose', relative_to='camera_link').text = (
         origin.get('xyz') + ' ' + origin.get('rpy'))
-    geometry = ET.SubElement(visual, 'geometry')
-    box = ET.SubElement(geometry, 'box')
-    ET.SubElement(box, 'size').text = body.find('geometry/box').get('size')
-    material = ET.SubElement(visual, 'material')
-    for tag in ('ambient', 'diffuse'):
-        ET.SubElement(material, tag).text = '0.65 0.65 0.68 1'
+    # Keep the COLLADA materials and the URDF's independent navigation box.
+    mesh = body.find('geometry/mesh')
+    share = Path(get_package_share_directory('robot_description'))
+    path = share / mesh.get('filename').removeprefix('package://robot_description/')
+    if not path.is_file():
+        raise FileNotFoundError(f'Build robot_description to generate {path}')
+    shape = ET.SubElement(ET.SubElement(visual, 'geometry'), 'mesh')
+    ET.SubElement(shape, 'uri').text = path.as_uri()
 
     # The physics ray query uses current collision geometry, including moved
     # and newly inserted objects. No rendering sensor is created.
     world = tree.find('world')
-    _finite_cpu_floor(world)
+    _finite_floor(world)
     for plugin in list(world.findall('plugin')):
         if plugin.get('name') == 'gz::sim::systems::Sensors':
             world.remove(plugin)
-    plugin = ET.SubElement(model, 'plugin', filename='libflow_cpu_camera.so',
-                           name='robot_cpu_camera::CpuCamera')
+    plugin = ET.SubElement(model, 'plugin', filename='libflow_gpu_camera.so',
+                           name='robot_gpu_camera::GpuCamera')
     pose_values = [float(value) for value in pose_values]
     pose_values[2] -= wheel_radius
     for tag, value in {
@@ -306,6 +314,7 @@ def configure_sensor_world(world_path, robot_description,
             'vfov': math.radians(vertical_fov),
             'near': near, 'far': far, 'update_rate': fps,
             'batch_rays': str(batch_rays).lower(),
+            'depth_image': str(depth_image).lower(),
     }.items():
         ET.SubElement(plugin, tag).text = str(value)
 
@@ -326,6 +335,16 @@ def configure_sensor_world(world_path, robot_description,
                 noise = ET.SubElement(ET.SubElement(axes, axis), 'noise', type='gaussian')
                 ET.SubElement(noise, 'mean').text = '0'
                 ET.SubElement(noise, 'stddev').text = str(deviation)
+
+    if swerve:
+        # Use the existing Gazebo wheels as velocity actuators only. Ruckig already
+        # limited the command in the world frame, before conversion to joint rates.
+        drive = model.find("plugin[@name='gz::sim::systems::MecanumDrive']")
+        drive.find('topic').text = SWERVE_TOPIC
+        for name in ('min_acceleration', 'max_acceleration'):
+            limit = drive.find(name)
+            if limit is not None:
+                drive.remove(limit)
 
     output_dir = Path(tempfile.mkdtemp(prefix='flow_sensors_'))
     output_path = output_dir / world_path.name

@@ -19,7 +19,7 @@ def graphics(monkeypatch):
 
 
 def test_glxinfo_context(graphics, monkeypatch, tmp_path, capsys):
-    """Report the probe's adapter separately from launch settings and CPU sensing."""
+    """Keep the shell adapter, GUI settings and depth backend separate."""
     monkeypatch.setattr(graphics.platform, 'release', lambda: '6.6-microsoft-standard-WSL2')
     driver = Path('/usr/lib/aarch64-linux-gnu/dri/d3d12_dri.so')
     monkeypatch.setattr(Path, 'is_file', lambda path: path == driver)
@@ -42,7 +42,7 @@ def test_glxinfo_context(graphics, monkeypatch, tmp_path, capsys):
     assert 'no software marker' in report
     assert 'RViz: no visible process' in report
     assert 'Gazebo GUI: no visible process' in report
-    assert 'CPU physics rays for PointCloud2' in report
+    assert 'FLOW CUDA camera' in report and 'first frame complete' in report
 
 
 @pytest.mark.parametrize('first', [

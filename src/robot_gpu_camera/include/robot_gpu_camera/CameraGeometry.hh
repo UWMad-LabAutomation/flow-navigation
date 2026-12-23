@@ -1,7 +1,7 @@
 // Copyright 2026 Zach Gaier
 // Licensed under the Apache License, Version 2.0.
-#ifndef ROBOT_CPU_CAMERA_CAMERA_GEOMETRY_HH_
-#define ROBOT_CPU_CAMERA_CAMERA_GEOMETRY_HH_
+#ifndef ROBOT_GPU_CAMERA_CAMERA_GEOMETRY_HH_
+#define ROBOT_GPU_CAMERA_CAMERA_GEOMETRY_HH_
 
 #include <cmath>
 #include <cstdint>
@@ -9,7 +9,7 @@
 #include <vector>
 #include <gz/math/Vector3.hh>
 
-namespace robot_cpu_camera
+namespace robot_gpu_camera
 {
 // Rays pass through coarse pixel centers using independent pinhole focal
 // lengths. X is optical depth; Y is left and Z is up (camera_depth_frame).
@@ -21,7 +21,7 @@ inline std::vector<gz::math::Vector3d> CameraRays(
     !std::isfinite(hfov) || !std::isfinite(vfov) ||
     hfov <= 0 || hfov >= pi || vfov <= 0 || vfov >= pi)
   {
-    throw std::invalid_argument("Invalid CPU camera ray grid or FOV");
+    throw std::invalid_argument("Invalid depth camera ray grid or FOV");
   }
   const double fx = width / (2.0 * std::tan(hfov / 2));
   const double fy = height / (2.0 * std::tan(vfov / 2));
@@ -38,5 +38,5 @@ inline bool ValidDepth(const gz::math::Vector3d &point, double near, double far)
 {
   return point.IsFinite() && point.X() >= near && point.X() <= far;
 }
-}  // namespace robot_cpu_camera
-#endif  // ROBOT_CPU_CAMERA_CAMERA_GEOMETRY_HH_
+}  // namespace robot_gpu_camera
+#endif  // ROBOT_GPU_CAMERA_CAMERA_GEOMETRY_HH_

@@ -2,7 +2,7 @@
 # Copyright 2026 Zach Gaier
 # Licensed under the Apache License, Version 2.0.
 
-"""Exercise CPU-camera geometry, occlusion, clipping, and moving collision objects."""
+"""Exercise the FLOW camera's CUDA, Bullet or native Gazebo backend."""
 
 import argparse
 from collections import deque
@@ -20,6 +20,7 @@ import xml.etree.ElementTree as ET
 from ament_index_python.packages import get_package_prefix, get_package_share_directory
 from gz.msgs10.boolean_pb2 import Boolean
 from gz.msgs10.entity_factory_pb2 import EntityFactory
+from gz.msgs10.image_pb2 import Image
 from gz.msgs10.pointcloud_packed_pb2 import PointCloudPacked
 from gz.msgs10.pose_pb2 import Pose
 from gz.transport13 import Node
@@ -95,16 +96,21 @@ def check_floor(output, simulation, description, batch_rays):
 def main():
     """Run in an isolated partition and stop only the process group we start."""
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--batch', action='store_true', help='Test the lab Bullet ray batch.')
+    backend = parser.add_mutually_exclusive_group()
+    backend.add_argument('--batch', action='store_true', help='Test the Bullet ray batch.')
+    backend.add_argument('--gpu', action='store_true', help='Require CUDA and 848x480 depth.')
     args = parser.parse_args()
-    output = Path(tempfile.mkdtemp(prefix='flow_cpu_camera_check_'))
+    batch = args.batch or args.gpu
+    os.environ['FLOW_CAMERA_BACKEND'] = 'auto' if args.gpu else 'cpu'
+    output = Path(tempfile.mkdtemp(prefix='flow_gpu_camera_check_'))
     simulation = Path(get_package_share_directory('robot_simulation'))
     description = Path(get_package_share_directory('robot_description'))
     world = configure_sensor_world(
         simulation / 'worlds/flow_base.sdf',
         xacro.process_file(str(description / 'urdf/flow_base.urdf.xacro'),
                            mappings={'camera_x': '0', 'camera_z': '2',
-                                     'camera_pitch': '0'}).toxml(), batch_rays=args.batch)
+                                     'camera_pitch': '0'}).toxml(), batch_rays=batch,
+        depth_image=args.gpu)
     tree = ET.parse(world)
     # Hold the robot still so ray geometry has an exact analytic reference.
     model = tree.find("world/model[@name='flow_base']")
@@ -112,9 +118,9 @@ def main():
     tree.find('world').append(ET.fromstring(box('reference_wall', 2.1, 0, 2, .2, 6, 6)))
     tree.write(world)
 
-    os.environ['GZ_PARTITION'] = f'flow_cpu_check_{os.getpid()}'
+    os.environ['GZ_PARTITION'] = f'flow_camera_check_{os.getpid()}'
     os.environ['GZ_SIM_SYSTEM_PLUGIN_PATH'] = os.pathsep.join([
-        str(Path(get_package_prefix('robot_cpu_camera')) / 'lib'),
+        str(Path(get_package_prefix('robot_gpu_camera')) / 'lib'),
         os.environ.get('GZ_SIM_SYSTEM_PLUGIN_PATH', ''),
     ])
     # This check must work with neither a display nor an EGL rendering backend.
@@ -147,12 +153,25 @@ def main():
         assert ok and response.data, f'Could not move {name}'
 
     node.subscribe(PointCloudPacked, POINTS_TOPIC, receive)
+    images = deque(maxlen=1)
+    if args.gpu:
+        node.subscribe(Image, '/camera/depth/image_raw', images.append)
     with (output / 'gazebo.log').open('w') as log:
         process = subprocess.Popen(['gz', 'sim', '-r', '-s', str(world)],
                                    stdout=log, stderr=subprocess.STDOUT, start_new_session=True)
         try:
             cloud = wait_for(lambda c: math.isfinite(point(c, 22, 40)[0]), timeout=30)
             assert (cloud.width, cloud.height) == (80, 45)
+            if args.gpu:
+                wait_for(lambda c: bool(images))
+                frame = images[-1]
+                node.unsubscribe('/camera/depth/image_raw')
+                assert (frame.width, frame.height, frame.step) == (848, 480, 848*4), (
+                    f'Expected CUDA depth image, see {output / "gazebo.log"}')
+                for row, col in [(240, 424), (0, 0), (479, 847)]:
+                    z, = struct.unpack_from('<f', frame.data, row*frame.step + 4*col)
+                    assert abs(z-2.) < .005, (row, col, z)
+                print('PASS: 848x480 optical depth at center and corners', flush=True)
             assert not cloud.is_dense
             assert any(d.key == 'frame_id' and list(d.value) == ['camera_depth_frame']
                        for d in cloud.header.data)
@@ -216,10 +235,13 @@ def main():
                     process.wait(timeout=5)
                 except subprocess.TimeoutExpired:
                     continue
-    check_floor(output, simulation, description, args.batch)
-    if args.batch:
+    check_floor(output, simulation, description, batch)
+    if batch:
         for name in ('gazebo.log', 'floor.log'):
-            assert 'Unsupported camera collision' not in (output / name).read_text()
+            text = (output / name).read_text()
+            assert 'Unsupported camera collision' not in text
+            if args.gpu:
+                assert 'FLOW CUDA camera:' in text and 'retrying on Bullet' not in text
 
 
 if __name__ == '__main__':
