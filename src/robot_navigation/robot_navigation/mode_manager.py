@@ -9,12 +9,12 @@ import math
 from action_msgs.msg import GoalStatus
 from action_msgs.msg import GoalStatusArray
 from geometry_msgs.msg import PoseWithCovarianceStamped
-from nav_msgs.msg import Odometry
+from nav_msgs.msg import OccupancyGrid, Odometry
 import rclpy
 from rclpy.node import Node
 from robot_navigation.rail_clearance import RailClearance
-from robot_navigation.rail_motion import stroke_from_height
-from robot_navigation.rail_navigation import dock_error, load_docks, map_pose, MODE_QOS
+from robot_navigation.rail_navigation import (
+    dock_aligned, dock_sweep_blocked, load_docks, map_pose, MODE_QOS)
 from robot_rail_interfaces.msg import RailState, RobotMode
 from robot_rail_interfaces.srv import Handoff
 import tf2_ros
@@ -52,16 +52,22 @@ class ModeManager(Node):
         self.zero = float(get('position_at_zero'))
         self.offset = float(get('height_offset'))
         self.mode, self.dock = 'NAVIGATION', ''
-        self.rail = self.base_speed = self.base_yaw = self.amcl = None
-        self.rail_time = 0.
-        self.nav_active = False
+        self.rail = self.base_speed = self.base_yaw = self.covariance = None
+        self.rail_time = self.odom_time = self.costmap_time = None
+        self.active_actions = set()
         self.tf = tf2_ros.Buffer()
         tf2_ros.TransformListener(self.tf, self)
         self.create_subscription(RailState, '/rail/state', self._rail, 10)
         self.create_subscription(Odometry, '/odom', self._odom, 10)
-        self.create_subscription(PoseWithCovarianceStamped, '/amcl_pose', self._amcl, 10)
-        self.create_subscription(
-            GoalStatusArray, '/navigate_to_pose/_action/status', self._nav_status, 10)
+        self.create_subscription(OccupancyGrid, '/local_costmap/costmap', self._costmap, 1)
+        self.external = self.declare_parameter('external', False).value
+        topic = '/localization_pose' if self.external else '/amcl_pose'
+        self.create_subscription(PoseWithCovarianceStamped, topic, self._localization, 10)
+        for action in ('navigate_to_pose', 'navigate_through_poses', 'follow_waypoints',
+                       'follow_path', 'spin', 'backup', 'drive_on_heading', 'assisted_teleop'):
+            self.create_subscription(
+                GoalStatusArray, f'/{action}/_action/status',
+                lambda msg, name=action: self._nav_status(name, msg), MODE_QOS)
         self.publisher = self.create_publisher(RobotMode, '/robot_mode', MODE_QOS)
         self.create_service(Handoff, '/robot_mode/handoff', self._handoff)
         self.create_timer(1.0, self._publish)
@@ -70,18 +76,35 @@ class ModeManager(Node):
 
     def _rail(self, msg):
         self.rail = msg
-        self.rail_time = self.get_clock().now().nanoseconds * 1e-9
+        self.rail_time = msg.header.stamp.sec + msg.header.stamp.nanosec * 1e-9
+
+    def _costmap(self, msg):
+        self.costmap_time = self.clearance.update_costmap(
+            msg, self.get_parameter('map_frame').value)
 
     def _odom(self, msg):
+        self.odom_time = msg.header.stamp.sec + msg.header.stamp.nanosec * 1e-9
         t = msg.twist.twist
         self.base_speed, self.base_yaw = math.hypot(t.linear.x, t.linear.y), abs(t.angular.z)
 
-    def _amcl(self, msg):
-        self.amcl = msg.pose.covariance
+    def _localization(self, msg):
+        if msg.header.frame_id != self.get_parameter('map_frame').value:
+            self.covariance = None
+            return
+        self.pose_stamp = msg.header.stamp.sec + msg.header.stamp.nanosec * 1e-9
+        self.covariance = msg.pose.covariance
 
-    def _nav_status(self, msg):
-        self.nav_active = any(s.status in (GoalStatus.STATUS_ACCEPTED, GoalStatus.STATUS_EXECUTING,
-                                           GoalStatus.STATUS_CANCELING) for s in msg.status_list)
+    def _nav_status(self, name, msg):
+        if any(s.status in (GoalStatus.STATUS_ACCEPTED, GoalStatus.STATUS_EXECUTING,
+                            GoalStatus.STATUS_CANCELING) for s in msg.status_list):
+            self.active_actions.add(name)
+        else:
+            self.active_actions.discard(name)
+
+    def _rail_idle(self, now):
+        return (self.rail is not None and not self.rail.moving
+                and math.isfinite(self.rail.position_m)
+                and -.05 <= now - self.rail_time < self.get_parameter('state_timeout').value)
 
     def _publish(self):
         message = RobotMode(mode=self.mode, dock=self.dock)
@@ -93,30 +116,34 @@ class ModeManager(Node):
         get = lambda n: float(self.get_parameter(n).value)  # noqa: E731
         if self.mode != 'NAVIGATION':
             return f'already in {self.mode}', ''
-        if self.base_speed is None or self.base_speed > get('max_base_speed') or (
-                self.base_yaw > get('max_base_yaw_rate')):
+        now = self.get_clock().now().nanoseconds * 1e-9
+        if (self.odom_time is None or not -.05 <= now - self.odom_time < .5
+                or not self.base_speed <= get('max_base_speed')
+                or not self.base_yaw <= get('max_base_yaw_rate')):
             return 'base is moving or its speed is unknown', ''
-        if self.nav_active:
+        if self.active_actions:
             return 'a navigation goal is still active', ''
-        age = self.get_clock().now().nanoseconds * 1e-9 - self.rail_time
-        if self.rail is None or age > get('state_timeout') or self.rail.moving:
+        if not self._rail_idle(now):
             return 'rail is moving or its state is stale', ''
-        if self.amcl is None or max(spread(self.amcl[0]), spread(self.amcl[7])) > get(
-                'max_position_std') or spread(self.amcl[35]) > get('max_yaw_std'):
+        if self.costmap_time is None or not 0 <= now - self.costmap_time < 1.:
+            return 'no current local costmap for rail clearance', ''
+        if self.external and (self.covariance is None or not
+                              0 <= now - self.pose_stamp < get('state_timeout')):
+            return 'no current external localization covariance', ''
+        cov = self.covariance
+        if cov is None or max(spread(cov[0]), spread(cov[7])) > get(
+                'max_position_std') or spread(cov[35]) > get('max_yaw_std'):
             return 'localization is missing or too uncertain', ''
         pose, _ = map_pose(self)
         if pose is None:
             return 'no map pose', ''
         for name, dock in self.docks.items():
-            error, yaw = dock_error(dock, pose)
-            if error <= dock['position_tolerance'] and yaw <= dock['yaw_tolerance']:
-                low, high = dock.get('rail_range', [None, None])
-                low, high = (None if v is None else stroke_from_height(v, self.offset)
-                             for v in (low, high))
-                blocked = self.clearance.rail_sweep_blocked(*pose, low, high, self.zero)
-                if blocked:
-                    return f'rail travel at {name} is blocked: {blocked}', ''
-                return '', name
+            if not dock_aligned(dock, pose):
+                continue
+            blocked = dock_sweep_blocked(self, dock, pose)
+            if blocked:
+                return f'rail travel at {name} is blocked: {blocked}', ''
+            return '', name
         return 'not within tolerance of any dock', ''
 
     def _handoff(self, request, response):
@@ -138,8 +165,10 @@ class ModeManager(Node):
                 response.accepted, response.message = False, f'already in {self.mode}'
             elif not request.arms_stowed:
                 response.accepted, response.message = False, 'arms must be stowed first'
-            elif self.rail is None or self.rail.moving:
-                response.accepted, response.message = False, 'rail is moving or unknown'
+            elif self.active_actions:
+                response.accepted, response.message = False, 'a navigation goal is still active'
+            elif not self._rail_idle(self.get_clock().now().nanoseconds * 1e-9):
+                response.accepted, response.message = False, 'rail is moving or its state is stale'
             else:
                 self.mode, self.dock = 'NAVIGATION', ''
                 response.accepted, response.message = True, 'navigation owns the robot'

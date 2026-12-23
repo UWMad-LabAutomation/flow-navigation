@@ -10,7 +10,9 @@ import xml.etree.ElementTree as ET
 import numpy as np
 import pytest
 from robot_navigation.lab_heights import check_bounds, configure, wait_recovery
+from robot_navigation.lateral_gate import LATERAL_CAP
 from robot_navigation.rail_clearance import RailClearance
+from robot_navigation.rail_navigation import load_docks
 from robot_simulation.lab_scene import BANDS, generate_lab, URDF
 from robot_simulation.layout import point_world
 import yaml
@@ -24,15 +26,23 @@ WORLDS = NAV.parent / 'robot_simulation/worlds'
 @pytest.mark.skipif(not TRAVEL.exists() or not (WORLDS / 'lab_twin' / URDF).exists(),
                     reason='Private lab or robot not imported')
 def test_layout_height_checks_follow_diagonals_and_floor_edges(tmp_path):
-    """Spawn and rail checks agree on both sides of diagonal walls and outside the plan."""
+    """Check Dock 4, diagonal walls and floor edges using the default lab collisions."""
     spawn = (-12.15, -10.32, 0.)
-    _, origin = generate_lab(WORLDS, tmp_path, spawn, layout='mse_lab_approx')
+    _, origin = generate_lab(WORLDS, tmp_path, spawn, layout='mse_lab_approx',
+                             full_collisions=True)
 
     def prepare(pose):
         params = yaml.safe_load((NAV / 'config/nav2_flow_params.yaml').read_text())
         return configure(params, TRAVEL, tmp_path, origin, pose)
 
     clearance = RailClearance(prepare(spawn)['height_file'])
+    # Aim at the center of the tank opening, offset from the EDM and console
+    # footprint. Reserve the entire configured stop region for the full stroke.
+    edm = load_docks(NAV / 'config/lab_docks.yaml')['dock4']
+    pose = (edm['x'], edm['y'], edm['yaw'])
+    assert pose == pytest.approx((*point_world((6.40 - .58, 7.035)), math.pi / 2))
+    assert clearance.rail_sweep_blocked(
+        *pose, tolerance=(edm['position_tolerance'], edm['yaw_tolerance'])) is None
     with pytest.raises(ValueError, match='outside the map'):
         prepare((100., 100., 0.))
     for pose in (spawn, (-4.25, -10.32, 0.), (-12.35, -5.12, 0.)):
@@ -63,7 +73,7 @@ def test_mill_turn(tmp_path):
     masks = np.load(tmp_path / 'bands.npy')
     np.testing.assert_array_equal(masks != 0, grid == 0)
     params = yaml.safe_load((NAV / 'config/nav2_flow_params.yaml').read_text())
-    rail = configure(params, TRAVEL, tmp_path, origin, spawn)
+    rail = configure(params, TRAVEL, tmp_path, origin, spawn, [(0., 0., 1., 2.)])
     assert rail['stroke'] == pytest.approx(1.0)
     assert rail['position_at_zero'] == pytest.approx(.75)
     # The head camera is mounted on the fixed mast in the lab-twin URDF, so it stays put.
@@ -72,6 +82,17 @@ def test_mill_turn(tmp_path):
     planner = params['planner_server']['ros__parameters']['GridBased']
     assert controller['HeightCritic']['height_file'] == planner['height_file']
     assert 'HeightCritic' in controller['critics']
+    smoother = params['velocity_smoother']['ros__parameters']
+    limiter = params['planar_velocity_limiter']['ros__parameters']
+    assert limiter['max_yaw_rate'] == pytest.approx(.8)
+    assert limiter['lateral_zones'] == [0., 0., 1., 2.]
+    assert 'LateralVelocityCritic' in controller['critics']
+    assert controller['LateralVelocityCritic'] == {
+        'lateral_zones': limiter['lateral_zones'], 'lateral_cap': LATERAL_CAP}
+    assert smoother['max_velocity'][2] == pytest.approx(.8)
+    assert smoother['min_velocity'][2] == pytest.approx(-.8)
+    assert smoother['max_accel'][2] == pytest.approx(1.)
+    assert smoother['max_decel'][2] == pytest.approx(-1.)
     monitor = params['collision_monitor']['ros__parameters']
     assert BANDS == ((1, 0, .35), (2, .35, .88), (4, .88, 2.))
     assert monitor['Rail']['sources_names'] == ['rail_points']

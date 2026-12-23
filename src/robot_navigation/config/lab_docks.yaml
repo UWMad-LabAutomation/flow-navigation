@@ -1,41 +1,49 @@
-# Simulated dock poses use map X, Y (metres) and yaw (radians). Physical feeding
-# positions still need measurement. Tolerances bound stop error before rail travel.
-# rail_range is [low, high]: beam-top heights above the floor (m) that must be clear of
-# obstacles at the dock; omit it to require the whole 1.0 m stroke.
+# Simulated map coordinates in metres and yaw in radians. The full stroke must
+# clear the padded robot across the entire accepted stop region. These targets
+# still need registration and reach checks before a physical feeding task.
 docks:
+  dock1:
+    # Mill 1 faces north between the bench and the mill.
+    x: 0.0
+    y: -0.87
+    yaw: 1.5707963267948966
+    position_tolerance: 0.065
+    yaw_tolerance: 0.065
+    rail_height_m: 0.88
+  dock2:
+    # Mill wheel, square to the west side of the mill.
+    x: -1.06
+    y: 0.03
+    yaw: 0.0
+    position_tolerance: 0.065
+    yaw_tolerance: 0.065
+    rail_height_m: 0.88
+  dock3:
+    # Mill 3, west of the glovebox corner.
+    x: -0.07
+    y: 0.94
+    yaw: -1.5707963267948966
+    position_tolerance: 0.065
+    yaw_tolerance: 0.065
+    rail_height_m: 0.88
+  dock4:
+    # Room 142 EDM. Face the tank center, 0.58 m back from the cabinet.
+    x: -8.785
+    y: 3.60
+    yaw: 1.5707963267948966
+    position_tolerance: 0.065
+    yaw_tolerance: 0.065
+    rail_height_m: 0.88
+  # Legacy positioning goals do not request a drop.
   mill_center:
     x: 0.0
-    y: -0.85
+    y: -0.87
     yaw: 1.5707963267948966
-    position_tolerance: 0.08
-    yaw_tolerance: 0.08
+    position_tolerance: 0.065
+    yaw_tolerance: 0.065
   drive_end:
-    x: 0.65
+    x: 0.70
     y: -0.85
     yaw: 1.5707963267948966
-    position_tolerance: 0.08
-    yaw_tolerance: 0.08
-  # Mill 1 uses mill_center as a placeholder for the feed table.
-  dock1:
-    x: 0.0
-    y: -0.85
-    yaw: 1.5707963267948966
-    position_tolerance: 0.08
-    yaw_tolerance: 0.08
-    rail_height_m: 0.88
-  # Mill Wheel, captured in Gazebo's world frame aligned with the static lab map.
-  dock2:
-    x: -1.070036
-    y: -0.004987
-    yaw: -0.028640
-    position_tolerance: 0.08
-    yaw_tolerance: 0.08
-    rail_height_m: 0.88
-  # Mill 3, captured in Gazebo with the beam top at 0.88 m.
-  dock3:
-    x: 0.035411
-    y: 0.905772
-    yaw: -1.562421
-    position_tolerance: 0.08
-    yaw_tolerance: 0.08
-    rail_height_m: 0.88
+    position_tolerance: 0.065
+    yaw_tolerance: 0.065

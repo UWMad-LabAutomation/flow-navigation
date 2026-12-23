@@ -7,11 +7,15 @@ usage() {
 ./flow build [package|source-file]   Build everything or a package and its dependencies
 ./flow test [package|source-file]    Test an existing build and report failures
 ./flow check                         Check dependencies without installing them
+./flow setup-gpu                     Install isolated CUDA build dependencies and build the camera
+./flow depth                         Watch Gemini depth from a running simulation
 ./flow debug-build                   Build the three C++ plugin packages with symbols
 ./flow lab|slam|maze [launch args]   Start a visible simulation and RViz
+./flow isaac [launch args]           Use Isaac ROS sensor topics without Gazebo or a drive
 ./flow dock1                         Dock at Mill 1 in the running height-aware lab
 ./flow dock2                         Dock at the mill wheel in the running height-aware lab
 ./flow dock3                         Dock at Mill 3 in the running height-aware lab
+./flow dock4                         Dock at the Room 142 EDM tank in the running height-aware lab
 ./flow follow [x y z | stop]         Keep the open Gazebo window's camera behind the robot (default -1.25 0 2.8)
 HELP
 }
@@ -20,10 +24,29 @@ action=${1:-help}
 shift || true
 case "$action" in
     help|-h|--help) usage; exit 0 ;;
+    setup-gpu)
+        if (( $# )); then usage >&2; exit 2; fi
+        python3.12 -m venv .venv/camera_gpu
+        touch .venv/camera_gpu/COLCON_IGNORE
+        .venv/camera_gpu/bin/python -m pip install --only-binary=:all: \
+            nvidia-cuda-nvrtc-cu12==12.8.93 nvidia-cuda-runtime-cu12==12.8.90
+        source /opt/ros/jazzy/setup.bash
+        exec colcon build --symlink-install --cmake-force-configure \
+            --packages-select robot_gpu_camera --cmake-args -DFLOW_REQUIRE_CUDA=ON
+        ;;
+    depth)
+        exec scripts/ros-python -m robot_navigation.depth_view "$@"
+        ;;
+    isaac)
+        exec scripts/ros-python /opt/ros/jazzy/bin/ros2 launch robot_navigation \
+            isaac_navigation.launch.py "$@"
+        ;;
     lab|slam|maze)
         case "$action" in
             lab)  launch=(lab_sim.py) ;;
-            slam) launch=(lab_sim.py slam:=true hallway:=true) ;;
+            # Keep the mapping shortcut independent of the detailed lab drive.
+            slam) launch=(lab_sim.py slam:=true hallway:=true drive:=mecanum
+                          robot_model:=auto full_collisions:=false) ;;
             maze) launch=(maze_navigation_launch.py camera_fps:=10 use_imu:=true) ;;
         esac
         launch+=(gui:=true use_rviz:=true)
@@ -36,7 +59,7 @@ case "$action" in
         done
         exec scripts/ros-python /opt/ros/jazzy/bin/ros2 launch robot_navigation "${launch[@]}"
         ;;
-    dock1|dock2|dock3)
+    dock1|dock2|dock3|dock4)
         if (( $# )); then usage >&2; exit 2; fi
         exec scripts/ros-python /opt/ros/jazzy/bin/ros2 action send_goal \
             /dock_and_prepare robot_rail_interfaces/action/DockAndPrepare \
@@ -100,7 +123,7 @@ case "$action" in
         mkdir -p .flow-debug
         touch .flow-debug/COLCON_IGNORE
         exec colcon build --build-base .flow-debug/build --install-base .flow-debug/install \
-            --symlink-install --packages-select robot_costmap_plugins robot_cpu_camera \
+            --symlink-install --packages-select robot_costmap_plugins robot_gpu_camera \
             robot_mppi_critics --cmake-args -DCMAKE_BUILD_TYPE=Debug -DBUILD_TESTING=ON
         ;;
 esac

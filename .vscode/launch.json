@@ -37,24 +37,31 @@
             "justMyCode": false
         },
         {
-            "name": "FLOW: Mill 1 Dock",
+            "name": "FLOW: Dock 1 Mill Input",
             "type": "node-terminal",
             "request": "launch",
             "command": "./flow dock1",
             "cwd": "${workspaceFolder}"
         },
         {
-            "name": "FLOW: Mill Wheel Dock",
+            "name": "FLOW: Dock 2 Mill Wheel",
             "type": "node-terminal",
             "request": "launch",
             "command": "./flow dock2",
             "cwd": "${workspaceFolder}"
         },
         {
-            "name": "FLOW: Mill 3 Dock",
+            "name": "FLOW: Dock 3 Mill Output",
             "type": "node-terminal",
             "request": "launch",
             "command": "./flow dock3",
+            "cwd": "${workspaceFolder}"
+        },
+        {
+            "name": "FLOW: Dock 4 EDM",
+            "type": "node-terminal",
+            "request": "launch",
+            "command": "./flow dock4",
             "cwd": "${workspaceFolder}"
         },
         {
@@ -114,7 +121,7 @@
                 "robot_costmap_plugins/test_observed_layer",
                 "robot_costmap_plugins/test_sidestep",
                 "robot_mppi_critics/test_forward_travel",
-                "robot_cpu_camera/test_camera_geometry"
+                "robot_gpu_camera/test_camera_geometry"
             ]
         },
         {

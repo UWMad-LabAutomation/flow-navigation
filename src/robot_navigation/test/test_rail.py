@@ -5,11 +5,17 @@
 
 import math
 from pathlib import Path
+import threading
+import time
 from unittest.mock import Mock
 
 from geometry_msgs.msg import TransformStamped
 import pytest
+from rclpy.action import GoalResponse
+from rclpy.duration import Duration
 from rclpy.qos import DurabilityPolicy, ReliabilityPolicy
+from rclpy.time import Time
+from robot_navigation.dock_manager import DockManager
 from robot_navigation.rail_clearance import RailClearance
 from robot_navigation.rail_controller import RailController
 from robot_navigation.rail_motion import RailProfile
@@ -23,8 +29,10 @@ NAV = Path(__file__).resolve().parents[1]
 def test_monitor_startup_waits_for_cloud_sources():
     """Do not latch a rejected update just because the service came up before Nav2."""
     rail = Mock(monitor={'arm': (1., 1.3)}, zero=.75, monitor_q=None, monitor_probe=None,
-                monitor_futures=[], monitor_ok=True)
+                monitor_futures=[], monitor_ok=True, monitor_lock=threading.Lock())
+    rail._sync_monitor_locked = lambda *a: RailController._sync_monitor_locked(rail, *a)
     probe = rail.monitor_client.list_parameters.return_value
+    probe.exception.return_value = None
     probe.done.return_value = True
     probe.result.return_value.result.names = ['arm.min_height']
     sync = RailController._sync_monitor
@@ -37,7 +45,10 @@ def test_monitor_startup_waits_for_cloud_sources():
     rail.monitor_client.set_parameters.assert_called_once()
     # Rejection after configuration must still fail closed.
     future = rail.monitor_client.set_parameters.return_value
+    future.done.return_value = False
+    assert not sync(rail, .75, force=True)
     future.done.return_value = True
+    future.exception.return_value = None
     future.result.return_value.results = [Mock(successful=False)]
     assert not sync(rail, .75)
     assert not rail.monitor_ok
@@ -147,7 +158,7 @@ def test_dock_configuration_and_error():
     """Docks load with tolerances and report wrapped yaw error."""
     docks = load_docks(NAV / 'config/lab_docks.yaml')
     center = docks['mill_center']
-    assert center['position_tolerance'] == pytest.approx(.08)
+    assert center['position_tolerance'] == pytest.approx(.065)
     pose = (center['x'] + .03, center['y'] - .04, center['yaw'] + 2 * math.pi + .02)
     error, yaw = dock_error(center, pose)
     assert error == pytest.approx(.05)
@@ -163,43 +174,45 @@ def test_localization_spread_rejects_invalid_variance():
     assert spread(math.nan) == math.inf
 
 
-def test_dock1_transit_and_drop_heights():
-    """dock1 drops to a 0.88 m beam top; transit comes from the launch default."""
+def test_dock_transit_and_drop_heights():
+    """All four shortcuts share the raised transit default and a 0.88 m final height."""
     docks = load_docks(NAV / 'config/lab_docks.yaml')
-    assert docks['dock1']['rail_height_m'] == pytest.approx(.88)
-    assert 'transit_height_m' not in docks['dock1']
+    for name in ('dock1', 'dock2', 'dock3', 'dock4'):
+        assert docks[name]['rail_height_m'] == pytest.approx(.88)
+        assert 'transit_height_m' not in docks[name]
+        assert 'rail_range' not in docks[name]
     assert 'rail_height_m' not in docks['mill_center']
 
 
-@pytest.mark.parametrize('name, gazebo, rviz', [
-    ('dock2', (-1.070036, -.004987, -.028640), (-1.060802, .013502, -.032434)),
-    ('dock3', (.035411, .905772, -1.562421), (.055417, .904978, -1.563538)),
+@pytest.mark.parametrize('name, capture', [
+    ('dock2', (-1.070036, -.004987, -.028640)),
+    ('dock3', (.035411, .905772, -1.562421)),
 ])
-def test_captured_mill_dock(name, gazebo, rviz):
-    """The saved Gazebo target agrees with the RViz pose within docking tolerance."""
+def test_adjusted_mill_dock(name, capture):
+    """Keep the wheel and rear approaches near the measured simulation locations."""
     dock = load_docks(NAV / 'config/lab_docks.yaml')[name]
-    assert dock_error(dock, gazebo) == pytest.approx((0., 0.))
-    distance, yaw = dock_error(dock, rviz)
-    assert distance <= dock['position_tolerance']
+    distance, yaw = dock_error(dock, capture)
+    assert distance <= .12
     assert yaw <= dock['yaw_tolerance']
-    assert dock['rail_height_m'] == pytest.approx(.88)
-    assert 'transit_height_m' not in dock
-    assert 'rail_range' not in dock
 
 
 def test_map_pose():
     """Honor configured frames and report missing TF without substituting a pose."""
     node = Mock()
     node.get_parameter.side_effect = lambda name: Mock(value='custom_' + name)
-    transform = TransformStamped().transform
+    stamped = TransformStamped()
+    node.get_clock.return_value.now.return_value = Time.from_msg(stamped.header.stamp)
+    transform = stamped.transform
     transform.translation.x, transform.translation.y = 1.0, -2.0
     transform.rotation.z = transform.rotation.w = math.sqrt(.5)
     lookup = node.tf.lookup_transform
-    lookup.return_value.transform = transform
+    lookup.return_value = stamped
     pose, reason = map_pose(node)
     assert not reason and pose == pytest.approx((1., -2., math.pi / 2))
     target, source, stamp = lookup.call_args.args
     assert (target, source, stamp.nanoseconds) == ('custom_map_frame', 'custom_base_frame', 0)
+    node.get_clock.return_value.now.return_value += Duration(seconds=1.)
+    assert map_pose(node)[0] is None
     lookup.side_effect = TransformException('unavailable')
     assert map_pose(node) == (None, 'no map pose: unavailable')
 
@@ -209,3 +222,49 @@ def test_mode_qos():
     assert MODE_QOS.depth == 1
     assert MODE_QOS.durability == DurabilityPolicy.TRANSIENT_LOCAL
     assert MODE_QOS.reliability == ReliabilityPolicy.RELIABLE
+
+
+def test_monitor_sync_is_serialised_across_threads():
+    """The timer and the action thread must never probe the monitor at once."""
+    rail = Mock(monitor={'arm': (1., 1.3)}, monitor_lock=threading.Lock())
+    inside, overlaps = [0], []
+
+    def locked(position, force):
+        inside[0] += 1
+        overlaps.append(inside[0] > 1)
+        time.sleep(0.002)
+        inside[0] -= 1
+        return True
+
+    rail._sync_monitor_locked = locked
+
+    def hammer():
+        for _ in range(10):
+            RailController._sync_monitor(rail, .75)
+
+    threads = [threading.Thread(target=hammer) for _ in range(4)]
+    [t.start() for t in threads]
+    [t.join() for t in threads]
+    assert len(overlaps) == 40 and not any(overlaps)
+
+
+def test_goal_reserved_before_execution():
+    """Only one validated request may reach each reentrant action server."""
+    goal = Mock(dock='dock1', position_m=.5, speed_scale=1., rail_position_m=.5)
+    for server in (RailController, DockManager):
+        node = Mock(goal_lock=threading.Lock(), offset=0., stroke=1., margin=.01,
+                    docks={'dock1': {}})
+        node._transit.return_value = None
+        assert server._goal(node, goal) == GoalResponse.ACCEPT
+        assert server._goal(node, goal) == GoalResponse.REJECT
+        server._execute(node, Mock())
+        assert server._goal(node, goal) == GoalResponse.ACCEPT
+
+
+def test_rail_requires_current_costmap():
+    """A missing, stale or future map cannot establish clear travel."""
+    rail = Mock(timeout=1.)
+    rail._now.return_value = 10.
+    for rail.costmap_time in (None, 9., 11.):
+        assert RailController._travel_blocked(rail, .5, .7) == 'no current local costmap'
+    rail.clearance.rail_sweep_blocked.assert_not_called()

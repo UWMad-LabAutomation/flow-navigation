@@ -66,22 +66,28 @@
             "args": ["lab"]
         },
         {
-            "label": "FLOW: Mill 1 Dock",
+            "label": "FLOW: Dock 1 Mill Input",
             "type": "process",
             "command": "${workspaceFolder}/flow",
             "args": ["dock1"]
         },
         {
-            "label": "FLOW: Mill Wheel Dock",
+            "label": "FLOW: Dock 2 Mill Wheel",
             "type": "process",
             "command": "${workspaceFolder}/flow",
             "args": ["dock2"]
         },
         {
-            "label": "FLOW: Mill 3 Dock",
+            "label": "FLOW: Dock 3 Mill Output",
             "type": "process",
             "command": "${workspaceFolder}/flow",
             "args": ["dock3"]
+        },
+        {
+            "label": "FLOW: Dock 4 EDM",
+            "type": "process",
+            "command": "${workspaceFolder}/flow",
+            "args": ["dock4"]
         },
         {
             "label": "FLOW: Run lab with SLAM",
