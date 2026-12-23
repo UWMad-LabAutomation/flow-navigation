@@ -44,6 +44,13 @@ bash src/robot_bringup/scripts/setup_i2rt.sh
 ./flow lab
 ```
 
+Already have the earlier mill scene? Run
+`python3 src/robot_simulation/scripts/import_lab_scene.py` and
+`./flow build robot_simulation` before relaunching. The
+[updated mill](src/robot_simulation/README.md#rolling-mill-room) uses the
+photo-based table, feed guard and emergency-stop geometry. Dock targets
+and the robot model are unchanged.
+
 For a public-assets-only check, skip the private imports and i2rt setup,
 run `./flow build` and start `./flow maze seed:=42`. On an existing lab checkout,
 `./flow build robot_navigation` rebuilds the changed plugins and dependencies.

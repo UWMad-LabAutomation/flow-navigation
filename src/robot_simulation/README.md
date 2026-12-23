@@ -111,9 +111,18 @@ source install/setup.bash
 ros2 launch robot_navigation lab_sim.py
 ```
 
-The [scene importer](scripts/import_lab_scene.py) verifies the pinned tree
-and extracts rolling-mill assets under Git-ignored `worlds/lab_twin/`. Keep
-assets, generated files and installed copies local. Later launches work offline.
+The [scene importer](scripts/import_lab_scene.py) pins
+[`lab-twin` commit `4e20b73c`](https://github.com/UWMad-LabAutomation/lab-twin/commit/4e20b73ce0adc690e4419d728e9b3e34053fc6c9)
+from `rolling-mill-v1-replay`. The 2-Hi table top is 1.076325 m above the
+floor. The table step, feed guard and emergency-stop bars follow the new
+photo measurements. The robot model and dock targets remain independent
+of the manipulation replay poses.
+
+To upgrade from `2ab0d5c2`, rerun the scene importer and
+`./flow build robot_simulation` from the workspace root. The importer verifies
+the download and updates only files matching the previous pin. Local edits
+stop the import. Keep `worlds/lab_twin/`, generated files and installed copies
+local. Later launches work offline.
 
 The [converter](robot_simulation/lab_scene.py) fixes the 2-Hi machine and room
 joints at zero. It preserves the floor and wheel friction. With independent

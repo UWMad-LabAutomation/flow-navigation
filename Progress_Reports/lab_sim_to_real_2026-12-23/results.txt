@@ -1,6 +1,22 @@
 FLOW lab • WSL2 • 2026-12-23 UTC
 ROS 2 Jazzy, Gazebo Harmonic, GTX 1660 SUPER. Simulation only.
 
+Rolling mill scene update
+  FLOW now imports lab-twin 4e20b73c from rolling-mill-v1-replay. The earlier
+  screenshots and driving runs below used 2ab0d5c2. The robot and dock targets
+  stayed the same. The importer updated 30 of 289 files and zero on a repeat.
+  The 5 cm localization grid stayed identical. Eight upper-band cells changed.
+
+  All four full rail sweeps passed at 65 mm and 0.065 rad stop tolerances.
+  Static margins remained 48, 27, 113 and 121 mm for docks 1–4 respectively.
+  The five replay base poses cleared at their exact coordinates but failed
+  the same tolerance check against the front bench. Keep them separate from
+  the Dock 1 navigation target.
+
+  A fresh ./flow lab launch activated localization, navigation and the CUDA
+  camera. RViz repeated the indexed map shader error described below. This
+  check sent no movement goals.
+
 What the pictures show
   lab.png      Gazebo's native screenshot service, ./flow lab with no launch
                overrides, before the first goal. Only the observer was moved
