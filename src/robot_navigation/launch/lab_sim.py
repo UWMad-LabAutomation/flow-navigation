@@ -20,6 +20,9 @@ from launch.substitutions import LaunchConfiguration
 from launch_ros.actions import Node
 import numpy as np
 from robot_navigation.lab_heights import configure, wait_recovery
+from robot_navigation.lateral_gate import zones_from_layout
+from robot_navigation.launch_arguments import drive_arguments
+from robot_navigation.navigation_safety import configure_motion
 from robot_simulation.lab_scene import check_spawn, generate_lab, RESOLUTION
 from robot_simulation.layout import load_layout, walkers
 from robot_simulation.person import parse_people
@@ -34,9 +37,16 @@ def roll_global_costmap(params):
         {'rolling_window': True, 'width': 20, 'height': 20})
 
 
-def _views(nav, output, flat, hallway, grid=None, origin=None):
+def _views(nav, output, flat, hallway, grid=None, origin=None, depth_image=False):
     """Use lab-scale views without editing the user's Gazebo or maze RViz preferences."""
     config = yaml.safe_load((nav / 'config/flow_navigation.rviz').read_text())
+    if depth_image:
+        config['Visualization Manager']['Displays'].append({
+            'Class': 'rviz_default_plugins/Image', 'Name': 'Gemini Depth', 'Enabled': True,
+            'Topic': {'Value': '/camera/depth/image_raw', 'Depth': 1,
+                      'Reliability Policy': 'Reliable', 'Durability Policy': 'Volatile'},
+            'Normalize Range': False, 'Min Value': .25, 'Max Value': 6.,
+        })
     view = config['Visualization Manager']['Views']['Current']
     if flat:
         # A camera map's frame is the starting pose, so keep "ahead at start" up.
@@ -71,6 +81,13 @@ def _launch_lab(context):
     """Resolve overrides once for both the physical spawn and AMCL."""
     nav = Path(get_package_share_directory('robot_navigation'))
     worlds = Path(get_package_share_directory('robot_simulation')) / 'worlds'
+    travel = Path(get_package_share_directory('robot_description')) / 'urdf/lab_twin/travel.xacro'
+    model = LaunchConfiguration('robot_model').perform(context)
+    if model == 'lab_twin' and not travel.is_file():
+        raise FileNotFoundError(
+            'The detailed lab robot requires python3 src/robot_description/scripts/'
+            'import_lab_twin.py and a rebuild of robot_description. For flat navigation '
+            'with the simplified robot, use robot_model:=simple.')
     output = Path(tempfile.mkdtemp(prefix='flow_lab_'))
     spawn = tuple(float(LaunchConfiguration(key).perform(context))
                   for key in ('spawn_x', 'spawn_y', 'spawn_yaw'))
@@ -80,6 +97,9 @@ def _launch_lab(context):
     ceiling = roof and LaunchConfiguration('show_ceiling').perform(context) == 'true'
     full = LaunchConfiguration('full_collisions').perform(context) == 'true'
     slam = LaunchConfiguration('slam').perform(context) == 'true'
+    external = LaunchConfiguration('localization').perform(context) == 'external'
+    if external and slam:
+        raise ValueError('slam:=true cannot be combined with localization:=external')
     hallway = LaunchConfiguration('hallway').perform(context) == 'true'
     layout = LaunchConfiguration('layout').perform(context).strip()
     if not hallway or layout == 'none':
@@ -99,57 +119,79 @@ def _launch_lab(context):
         text = ''
     elif text == 'auto':
         if layout:
-            # The layout's people walk their routes without stopping.
+            # Two-point routes turn in place and retrace the same lane.
             text, walking = '', walkers(load_layout(worlds, layout))
         else:
             # Out of the way past the hallway's open end, facing back toward it.
             text = DEFAULT_PERSON if hallway else ''
-    grid, origin = generate_lab(worlds, output, spawn, ceiling, full, hallway, shadows,
-                                parse_people(text), layout or None, walking, furnish, roof)
-    params = yaml.safe_load((nav / 'config/nav2_flow_params.yaml').read_text())
-    cm = params['global_costmap']['global_costmap']['ros__parameters']
-    travel = Path(get_package_share_directory('robot_description')) / 'urdf/lab_twin/travel.xacro'
     # Camera maps know only the flat grid: no lab heights, rail or docks.
     layers = LaunchConfiguration('layers').perform(context) == 'true'
-    layered = (layers and not flat and travel.is_file()
-               and LaunchConfiguration('robot_model').perform(context) != 'simple'
+    layered = (layers and not flat and travel.is_file() and model != 'simple'
                and LaunchConfiguration('planner').perform(context) == 'omni')
+    # Only crop the localization map when independent full-body checks still
+    # guard the low and overhead geometry missing from the teammate's slice.
+    grid, origin = generate_lab(worlds, output, spawn, ceiling, full, hallway, shadows,
+                                parse_people(text), layout or None, walking, furnish, roof,
+                                map_band=(.10, 1.80) if layered and full else None)
+    params = yaml.safe_load((nav / 'config/nav2_flow_params.yaml').read_text())
+    configure_motion(params, live_grid=slam)
+    cm = params['global_costmap']['global_costmap']['ros__parameters']
     rail = None
     if layered:
-        rail = configure(params, travel, output, origin, spawn)
+        zones = None
+        if layout:
+            mill = [float(v) for v in (output / 'person_keepout.txt').read_text().split()]
+            zones = zones_from_layout(load_layout(worlds, layout), mill)
+        rail = configure(params, travel, output, origin, spawn, zones)
     else:
         check_spawn(grid, origin, spawn, json.loads(cm['footprint']), cm['footprint_padding'])
-    if flat:
-        # The camera never saw the starting spot, so plan beyond the saved map too.
+    if slam:
+        # Exploration can expand beyond the initial camera view.
         roll_global_costmap(params)
+    if not layered:
         (output / 'mapping_params.yaml').write_text(yaml.safe_dump(params))
-    gui = _views(nav, output, flat, hallway, grid, origin if layout else None)
+    image = LaunchConfiguration('depth_image').perform(context) == 'true'
+    window = LaunchConfiguration('depth_window').perform(context)
+    show_depth = image and (window == 'true' or (
+        window == 'auto' and LaunchConfiguration('gui').perform(context) == 'true'))
+    # Avoid displaying and converting the full image twice by default.
+    gui = _views(nav, output, flat, hallway, grid, origin if layout else None,
+                 image and not show_depth)
     args = {name: LaunchConfiguration(name) for name in (
-        'planner', 'slam', 'camera_fps', 'camera_batch', 'use_imu', 'gui', 'use_rviz',
-        'robot_model')}
+        'planner', 'slam', 'camera_far', 'camera_batch', 'depth_image', 'use_imu', 'gui',
+        'use_rviz', 'robot_model', 'clock_rate', 'drive', 'localization', 'swerve_profile')}
+    cuda = Path(get_package_prefix('robot_gpu_camera')) / 'lib/libflow_camera_cuda.so'
+    gpu = (LaunchConfiguration('camera_backend').perform(context) == 'auto'
+           and args['camera_batch'].perform(context) == 'true' and cuda.is_file())
+    for key, fast, fallback in [('camera_fps', '30', '10'), ('camera_ray_width', '160', '80'),
+                                ('camera_ray_height', '90', '45')]:
+        requested = LaunchConfiguration(key).perform(context)
+        args[key] = (fast if gpu else fallback) if requested == 'auto' else requested
     args.update({
         'map': str(output / 'lab.yaml'), 'world': str(output / 'lab.sdf'),
         'rviz_config': str(output / 'lab.rviz'), 'gz_gui_config': gui,
-        'set_initial_pose': 'true', 'initial_x': str(spawn[0]), 'initial_y': str(spawn[1]),
+        'set_initial_pose': 'false' if external else 'true',
+        'initial_x': str(spawn[0]), 'initial_y': str(spawn[1]),
         'initial_yaw': str(spawn[2]),
     })
     if saved:
         # Start where the mapping run started: the origin of the saved map.
-        args.update({'map': saved, 'allow_unknown': 'true',
+        args.update({'map': saved, 'allow_unknown': 'false',
                      'initial_x': '0.0', 'initial_y': '0.0', 'initial_yaw': '0.0'})
-    if flat:
-        args['params_file'] = str(output / 'mapping_params.yaml')
     if layered:
         args['params_file'] = str(output / 'height_params.yaml')
         args['controller_overrides'] = str(nav / 'config/nav2_lab_omni.yaml')
-    if layered or flat:
-        # No blind backup: the camera cannot see behind the robot.
-        trees = nav / 'behavior_trees'
-        args['nav_to_pose_bt'] = wait_recovery(trees / 'navigate_holonomic.xml', output)
-        args['nav_through_poses_bt'] = wait_recovery(
-            trees / 'navigate_through_poses_holonomic.xml', output)
+    else:
+        args['params_file'] = str(output / 'mapping_params.yaml')
+    # No blind backup: the camera cannot see behind the robot.
+    trees = nav / 'behavior_trees'
+    args['nav_to_pose_bt'] = wait_recovery(trees / 'navigate_holonomic.xml', output)
+    args['nav_through_poses_bt'] = wait_recovery(
+        trees / 'navigate_through_poses_holonomic.xml', output)
     actions = []
     if rail is not None:
+        args.update(swerve_rail='true', rail_stroke=str(rail['stroke']),
+                    rail_offset=str(rail['position_at_zero']))
         docks = str(nav / 'config/lab_docks.yaml')
         common = {'use_sim_time': True, 'height_file': rail['height_file'],
                   'position_at_zero': rail['position_at_zero'],
@@ -164,13 +206,17 @@ def _launch_lab(context):
                      'monitor_max_heights': rail['monitor_max_heights']}]),
             Node(package='robot_navigation', executable='mode_manager',
                  name='mode_manager', output='screen',
-                 parameters=[{**common, 'docks_file': docks}]),
+                 parameters=[{**common, 'docks_file': docks, 'external': external}]),
             Node(package='robot_navigation', executable='dock_manager',
                  name='dock_manager', output='screen',
                  parameters=[{**common, 'docks_file': docks, 'stroke': rail['stroke'],
                               'transit_height_m': rail['beam_top_at_zero']}]),
         ]
+    if show_depth:
+        actions.append(Node(package='robot_navigation', executable='depth_view', output='screen',
+                            parameters=[{'far': float(args['camera_far'].perform(context))}]))
     return actions + [
+        SetEnvironmentVariable('FLOW_CAMERA_BACKEND', LaunchConfiguration('camera_backend')),
         LogInfo(msg=f'Lab height-aware collision checking = {layered}; '
                     f'rail control = {rail is not None}'),
         LogInfo(msg=f'Rolling mill lab | spawn (x, y, yaw) = {spawn} | files in {output}'),
@@ -195,7 +241,7 @@ def _configure_lab_graphics(context):
 
 def generate_launch_description():
     """Set interactive defaults only for the lab launch."""
-    return LaunchDescription([
+    return LaunchDescription(drive_arguments(default_drive='swerve') + [
         DeclareLaunchArgument(
             'software_gl', default_value='auto', choices=['auto', '0', '1'],
             description='Graphics mode: auto uses GPU D3D12 on WSL unless overridden, '
@@ -204,11 +250,31 @@ def generate_launch_description():
         DeclareLaunchArgument(
             'planner', default_value='omni', choices=['omni', 'hybrid'],
             description='Omni supports sideways travel. Hybrid A* uses a flat footprint.'),
-        DeclareLaunchArgument('camera_fps', default_value='10',
-                              description='Depth camera frames per simulated second.'),
+        DeclareLaunchArgument(
+            'clock_rate', default_value='50',
+            description='Relay /clock at this many simulated Hz (0 = every Gazebo step). '
+                        'Physics and swerve still step at 200 Hz.'),
+        DeclareLaunchArgument('camera_fps', default_value='auto',
+                              description='Simulated Hz. Auto uses 30 with CUDA, 10 on CPU.'),
+        DeclareLaunchArgument('camera_ray_width', default_value='auto',
+                              description='Navigation cloud columns. Auto uses 160 or 80 on CPU.'),
+        DeclareLaunchArgument('camera_ray_height', default_value='auto',
+                              description='Navigation cloud rows. Auto uses 90 or 45 on CPU.'),
+        DeclareLaunchArgument(
+            'camera_far', default_value='6.0',
+            description='Simulated optical depth limit in metres. Defaults to the ideal range.'),
         DeclareLaunchArgument(
             'camera_batch', default_value='true', choices=['true', 'false'],
-            description='Batch CPU camera rays. Set false to use native Gazebo rays.'),
+            description='Use a synchronized collision snapshot. False uses native Gazebo rays.'),
+        DeclareLaunchArgument(
+            'camera_backend', default_value='auto', choices=['auto', 'cpu'],
+            description='Auto tries CUDA for batched rays and retries on Bullet if unavailable.'),
+        DeclareLaunchArgument(
+            'depth_image', default_value='true', choices=['true', 'false'],
+            description='Publish optical depth and CameraInfo. Also enables depth displays.'),
+        DeclareLaunchArgument(
+            'depth_window', default_value='auto', choices=['auto', 'true', 'false'],
+            description='Open a Gemini depth window with Gazebo. False uses RViz instead.'),
         DeclareLaunchArgument(
             'slam', default_value='false', choices=['true', 'false'],
             description='Start with an empty map and build a flat 2D grid from the camera.'),
@@ -227,8 +293,8 @@ def generate_launch_description():
         DeclareLaunchArgument('gui', default_value='true', description='Open the Gazebo window.'),
         DeclareLaunchArgument('use_rviz', default_value='true', description='Open RViz.'),
         DeclareLaunchArgument(
-            'robot_model', default_value='auto', choices=['auto', 'lab_twin', 'simple'],
-            description='Auto uses the detailed travel model when installed.'),
+            'robot_model', default_value='lab_twin', choices=['auto', 'lab_twin', 'simple'],
+            description='Require the folded travel model. Auto allows a simple fallback.'),
         DeclareLaunchArgument('spawn_x', default_value='-2.6', description='Map X in metres.'),
         DeclareLaunchArgument('spawn_y', default_value='0.9', description='Map Y in metres.'),
         DeclareLaunchArgument('spawn_yaw', default_value=str(-math.pi / 2),
@@ -253,7 +319,7 @@ def generate_launch_description():
                         "hallway. Use none to disable people or 'x,y,yaw;x,y,yaw' for standing "
                         'people outside the mill room.'),
         DeclareLaunchArgument(
-            'full_collisions', default_value='false', choices=['true', 'false'],
+            'full_collisions', default_value='true', choices=['true', 'false'],
             description='Keep separate collision shapes for small fittings.'),
         OpaqueFunction(function=_configure_lab_graphics),
         OpaqueFunction(function=_launch_lab),

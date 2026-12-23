@@ -10,7 +10,9 @@ find_package(nav2_mppi_controller REQUIRED)
 find_package(nav2_costmap_2d REQUIRED)
 find_package(pluginlib REQUIRED)
 find_package(rclcpp REQUIRED)
-add_library(forward_travel_critic SHARED src/forward_travel_critic.cpp)
+add_library(forward_travel_critic SHARED
+  src/forward_travel_critic.cpp
+  src/lateral_velocity_critic.cpp)
 target_compile_features(forward_travel_critic PUBLIC cxx_std_17)
 target_compile_options(forward_travel_critic PRIVATE -Wall -Wextra -Wpedantic)
 target_include_directories(forward_travel_critic PRIVATE include)

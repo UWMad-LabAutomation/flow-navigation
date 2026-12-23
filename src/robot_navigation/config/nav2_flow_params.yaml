@@ -96,7 +96,7 @@ controller_server:
       ax_max: 0.6
       ax_min: -1.0
       ay_max: 0.6
-      ay_min: -1.0
+      ay_min: -0.6
       az_max: 1.0
       prune_distance: 2.0
       transform_tolerance: 0.1

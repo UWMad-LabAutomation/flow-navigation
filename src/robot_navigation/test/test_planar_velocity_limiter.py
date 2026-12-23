@@ -34,3 +34,12 @@ def test_yaw_limit():
     """Limit yaw independently of the translation direction."""
     assert limit_velocity(0, 0, 2.0, 0.63, 0.8) == (0, 0, 0.8)
     assert limit_velocity(0, 0, -2.0, 0.63, 0.8) == (0, 0, -0.8)
+
+
+def test_resume_after_hold():
+    """Releasing a hold respects the upstream acceleration bound, including reverse."""
+    from robot_navigation.planar_velocity_limiter import resume_axis
+    assert resume_axis(0., .4, .03) == pytest.approx(.03)
+    assert resume_axis(-.05, -.3, .03) == pytest.approx(-.08)
+    assert resume_axis(.2, -.1, .03) == 0.
+    assert resume_axis(.2, 0., .03) == 0.

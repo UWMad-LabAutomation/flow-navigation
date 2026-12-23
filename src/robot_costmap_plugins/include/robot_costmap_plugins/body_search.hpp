@@ -123,7 +123,7 @@ inline nav_msgs::msg::Path bodySearch(
     tf2::getYaw(start.pose.orientation)};
   const BodyPose b{goal.pose.position.x, goal.pose.position.y,
     tf2::getYaw(goal.pose.orientation)};
-  for (const double margin : {0.04, 0.0}) {
+  for (const double margin : {HeightMap::max_margin, 0.0}) {
     const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(2);
     const auto stop = [&] {return cancelled() || std::chrono::steady_clock::now() > deadline;};
     const auto route = searchBody(heights, a, b, margin, stop);

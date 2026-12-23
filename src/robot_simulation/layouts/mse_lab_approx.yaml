@@ -117,46 +117,15 @@ doorways:
   - [-9.4, 7.0, 2.0]
   - [-3.6, 11.7, 2.0]
 
-# A person who walks this closed route at 0.6 m/s (half walking speed, so the camera can
-# follow it) and never stops. The route keeps to the
-# right-hand side of each hallway: about 0.38 m from the wall, which leaves roughly 10 cm
-# between the wall and the person's arms, and goes down one side of a hallway and back up
-# the other. Waypoints are [east, north, corner radius]. The short jogs near the doorways
-# keep the body inside the 2 m frames. The route is checked against the generated map.
+# The two endpoints are in plan metres (east, north). Walk both directions on
+# this one line in the south hallway, turning in place at each end.
 routes:
-  loop:
-    - [5.22, 11.85, 0.45]      # north hall, east end, westbound clear of the crates
-    - [0.5, 11.85, 0.4]        # and the cartons along the north wall
-    - [-4.6, 11.85, 0.3]       # through the 2 m frame at the notch
-    - [-5.6, 12.52, 0.3]
-    - [-11.82, 12.52, 0.7]     # north-west corner
-    - [-11.82, 9.68, 0.5]      # down the lobby's west wall, then along the cut corner
-    - [-10.22, 8.34, 0.5]
-    - [-10.22, 8.2, 0.3]
-    - [-9.95, 7.5, 0.3]        # through the 2 m frame in the west hall
-    - [-9.95, 6.5, 0.3]
-    - [-10.22, 5.8, 0.3]
-    - [-10.22, 4.37, 0.5]
-    - [-10.6, 3.6, 0.5]        # past the vending machines' fronts, about 10 cm clear
-    - [-10.6, 1.0, 0.5]
-    - [-9.9, 0.38, 0.5]        # then east along the south wall
-    - [-7.1, 0.38, 0.7]
-    - [-7.1, 1.91, 0.4]        # north to the block's chamfer and up its west face
-    - [-8.58, 3.59, 0.5]
-    - [-8.58, 5.8, 0.3]
-    - [-8.85, 6.5, 0.3]        # through the west hall frame on the block side
-    - [-8.85, 7.5, 0.3]
-    - [-8.58, 8.2, 0.3]
-    - [-8.58, 9.23, 0.5]       # along the north-west chamfer, then east along the block
-    - [-6.93, 10.88, 0.5]
-    - [-5.4, 10.88, 0.3]
-    - [-4.6, 11.15, 0.3]       # through the frame at the notch
-    - [-2.6, 11.15, 0.3]
-    - [-1.8, 10.88, 0.3]
-    - [5.22, 10.88, 0.45]      # east end, turn around
+  south_hall:
+    - [-10.83, 0.41]
+    - [-4.43, 0.41]
 
 walkers:
-  - {route: loop, speed: 0.6, start: 0.0}
+  - {route: south_hall, speed: 0.6, start: 0.0}
 
 # Inner faces of the sealed middle rooms [east_min, north_min, east_max, north_max].
 rooms:
@@ -301,9 +270,11 @@ models:
   - {model: StorageRack, at: [2.61, 9.2], facing: 180}
   - {model: Fridge, at: [2.7, 8.3], facing: 180}
   - {model: Picking_Shelves, at: [2.74, 2.45], facing: 180}
-  - {model: MetalCabinet, at: [7.0, 10.15], facing: 270}
-  - {model: MetalCabinet, at: [7.0, 8.7], facing: 270}
-  - {model: 55gal_Drum, at: [7.373, 9.4], facing: 180}
+  # Lockers against the east wall of room 142 (inner face x = 7.70), backs to the wall, with the
+  # drum between them. A locker is 0.8 m wide and 0.44 m deep.
+  - {model: MetalCabinet, at: [7.47, 9.98], facing: 180}
+  - {model: MetalCabinet, at: [7.47, 8.50], facing: 180}
+  - {model: 55gal_Drum, at: [7.373, 9.24], facing: 180}
   - {model: StorageRack, at: [3.49, 8.85], facing: 0}
   - {model: Fridge, at: [3.4, 4.2], facing: 0}
   - {model: SquareShelf, at: [3.32, 3.3], facing: 0}

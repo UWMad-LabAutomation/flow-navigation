@@ -3,6 +3,7 @@
 
 """Check simulation launch defaults and localization ownership without starting nodes."""
 
+from contextlib import nullcontext
 import math
 from pathlib import Path
 import runpy
@@ -81,9 +82,12 @@ def test_lab_launch_defaults(monkeypatch, tmp_path):
     for name, value in {
             'planner': 'omni', 'slam': 'false', 'hallway': 'true', 'map': '', 'layers': 'true',
             'ceiling': 'true', 'people': 'auto', 'layout': 'mse_lab_approx',
-            'camera_fps': '10', 'camera_batch': 'true',
+            'clock_rate': '50', 'camera_fps': 'auto', 'camera_far': '6.0', 'camera_batch': 'true',
+            'camera_ray_width': 'auto', 'camera_ray_height': 'auto', 'depth_image': 'true',
+            'camera_backend': 'auto', 'depth_window': 'auto',
             'use_imu': 'true', 'gui': 'true', 'use_rviz': 'true',
-            'robot_model': 'auto', 'full_collisions': 'false', 'show_ceiling': 'false'}.items():
+            'drive': 'swerve', 'swerve_profile': 'shipped_launch', 'localization': 'amcl',
+            'robot_model': 'lab_twin', 'full_collisions': 'true', 'show_ceiling': 'false'}.items():
         assert args[name] == value
     assert float(args['spawn_x']) == pytest.approx(-2.6)
     assert float(args['spawn_y']) == pytest.approx(.9)
@@ -123,9 +127,18 @@ def test_lab_launch_with_imported_assets(monkeypatch, tmp_path, layers):
     monkeypatch.delenv('LIBGL_ALWAYS_SOFTWARE', raising=False)
     context = LaunchContext()
     if layers is not None:
-        context.launch_configurations['layers'] = layers
+        context.launch_configurations.update(layers=layers, drive='mecanum',
+                                             robot_model='auto', full_collisions='false')
+    travel = Path(get_package_share_directory('robot_description')) / 'urdf/lab_twin/travel.xacro'
+    if layers is None and not travel.is_file():
+        with pytest.raises(FileNotFoundError, match='import_lab_twin'):
+            _execute_lab_actions(context, run_launch_lab=True)
+        return
     returned = _execute_lab_actions(context, run_launch_lab=True)
     args = dict(returned[-1].launch_arguments)
+    assert args['drive'].perform(context) == ('swerve' if layers is None else 'mecanum')
+    assert args['robot_model'].perform(context) == ('lab_twin' if layers is None else 'auto')
+    assert args['swerve_profile'].perform(context) == 'shipped_launch'
     assert args['camera_batch'].perform(context) == 'true'
     assert args['planner'].perform(context) == 'omni'
     world = ET.parse(args['world']).find('world')
@@ -136,9 +149,10 @@ def test_lab_launch_with_imported_assets(monkeypatch, tmp_path, layers):
     assert float(walker.findtext('speed')) == pytest.approx(.6)
     meshes = [Path(e.text).name for e in world.iter('uri')]
     assert [name for name in meshes if name.startswith('ceiling')] == ['ceiling_0.obj']
-    travel = Path(get_package_share_directory('robot_description')) / 'urdf/lab_twin/travel.xacro'
     nodes = [action.node_executable for action in returned if isinstance(action, Node)]
-    if layers is None and travel.is_file():
+    assert 'depth_view' in nodes
+    if layers is None:
+        assert args['swerve_rail'] == 'true'
         assert 'rail_controller' in nodes
         assert Path(args['controller_overrides']).name == 'nav2_lab_omni.yaml'
         params = yaml.safe_load(Path(args['params_file']).read_text())
@@ -160,7 +174,7 @@ def test_lab_scene_switches(monkeypatch, tmp_path, options, expanded, open_door,
     """Exercise the nonempty CLI values and the closed-room override."""
     monkeypatch.setenv('ROS_LOG_DIR', str(tmp_path))
     context = LaunchContext()
-    context.launch_configurations.update(options)
+    context.launch_configurations.update(options, robot_model='auto')
     actions = _execute_lab_actions(context, run_launch_lab=True)
     world = ET.parse(dict(actions[-1].launch_arguments)['world']).find('world')
     assert (world.find("model[@name='fuel_models']") is not None) == expanded
@@ -169,12 +183,12 @@ def test_lab_scene_switches(monkeypatch, tmp_path, options, expanded, open_door,
 
 
 @pytest.mark.skipif(not LAB_URDF.is_file(), reason='Private lab not imported')
-@pytest.mark.parametrize('x,y', [('-13.15', '3.0'), ('-2.13', '-11.0')])
+@pytest.mark.parametrize('x,y', [('-2.16', '-13.05'), ('-2.13', '-11.0')])
 def test_reject_spawn_anywhere_on_walk(monkeypatch, tmp_path, x, y):
     """Block the initial pose and a later part of the walk before starting any nodes."""
     monkeypatch.setenv('ROS_LOG_DIR', str(tmp_path))
     context = LaunchContext()
-    context.launch_configurations.update(spawn_x=x, spawn_y=y)
+    context.launch_configurations.update(spawn_x=x, spawn_y=y, robot_model='auto')
     with pytest.raises(ValueError, match="^Can not spawn in person's path$"):
         _execute_lab_actions(context, run_launch_lab=True)
 
@@ -202,20 +216,27 @@ def test_navigation_rviz_resolves_graphics_at_execution_time(wsl_gpu, monkeypatc
     assert _rviz_additional_env(ctx_native) == {}
 
 
-@pytest.mark.parametrize('slam', ['false', 'true'])
-def test_localization_ownership(slam, monkeypatch, tmp_path):
-    """Start either the static localization pipeline or SLAM, with the same Nav2 servers."""
+@pytest.mark.parametrize('slam,mode,expected', [
+    ('false', 'amcl', ['map_server', 'localization_scan', 'amcl']),
+    ('true', 'amcl', ['async_slam_toolbox_node']),
+    ('false', 'external', ['map_server']),
+    ('true', 'external', None),
+])
+def test_localization_ownership(slam, mode, expected, monkeypatch, tmp_path):
+    """Preserve one map to odom owner and keep the same Nav2 servers."""
     monkeypatch.setenv('ROS_LOG_DIR', str(tmp_path))
     context = LaunchContext()
-    context.launch_configurations.update(map='test.yaml', slam=slam)
+    context.launch_configurations.update(map='test.yaml', slam=slam, localization=mode)
     launch = runpy.run_path(str(LAUNCH / 'navigation_launch.py'))['generate_launch_description']()
     executables = []
-    for action in launch.entities:
-        if isinstance(action, DeclareLaunchArgument):
-            action.execute(context)
-        elif isinstance(action, OpaqueFunction):
-            executables.extend(node.node_executable for node in action.execute(context))
-    localization = (['async_slam_toolbox_node'] if slam == 'true'
-                    else ['map_server', 'localization_scan', 'amcl'])
-    assert executables == localization + [
-        'lifecycle_manager', 'controller_server', 'planner_server']
+    guard = (pytest.raises(ValueError, match='localization:=external')
+             if expected is None else nullcontext())
+    with guard:
+        for action in launch.entities:
+            if isinstance(action, DeclareLaunchArgument):
+                action.execute(context)
+            elif isinstance(action, OpaqueFunction):
+                executables.extend(node.node_executable for node in action.execute(context))
+    if expected is not None:
+        assert executables == expected + [
+            'lifecycle_manager', 'controller_server', 'planner_server']

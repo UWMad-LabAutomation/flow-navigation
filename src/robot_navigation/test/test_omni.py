@@ -53,7 +53,13 @@ def test_lab_speed_and_soft_clearance_are_controller_only():
     lab = yaml.safe_load((CONFIG / 'nav2_lab_omni.yaml').read_text())
     assert set(lab) == {'controller_server'}
     follow = lab['controller_server']['ros__parameters']['FollowPath']
-    assert set(follow) == {'vx_max', 'vy_max', 'HeightCritic', 'PathFollowCritic'}
+    assert set(follow) == {'vx_max', 'vx_min', 'vy_max', 'wz_max', 'az_max',
+                           'HeightCritic', 'PathFollowCritic', 'GoalCritic', 'GoalAngleCritic'}
+    # The camera cannot see behind the base: reverse stays a small nudge.
+    assert -.10 <= follow['vx_min'] <= 0
+    assert follow['wz_max'] <= 3.14 and follow['az_max'] <= 3.0
     assert .20 < follow['vy_max'] <= follow['vx_max'] <= .63
     assert 0 < follow['HeightCritic']['clearance_margin'] <= .05
+    assert 0 < follow['HeightCritic']['clearance_reserve'] < follow['HeightCritic'][
+        'clearance_margin']
     assert follow['HeightCritic']['clearance_weight'] > 0

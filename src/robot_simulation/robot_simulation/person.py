@@ -10,7 +10,7 @@ import numpy as np
 from robot_simulation.person_walker import FOOT_CLEARANCE
 
 # Each part is (name, shape, size, centre z, centre y, visual shape, colour). Collisions use
-# only box, sphere and cylinder, the shapes the batched CPU camera can cast against.
+# boxes, spheres and cylinders supported by both CUDA and Bullet.
 HEIGHT = 1.71
 RADIUS = 0.25
 # Widest point: the arms hang 0.235 m out with a 0.045 m radius.

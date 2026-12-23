@@ -1,15 +1,32 @@
 # Applied last, only for the static lab with full-body collision checking.
 controller_server:
   ros__parameters:
+    general_goal_checker:
+      xy_goal_tolerance: 0.05
+      yaw_goal_tolerance: 0.05
     FollowPath:
-      vx_max: 0.45
+      # Match the smoother, including gentle yaw acceleration around tight turns.
+      vx_max: 0.40
+      # The camera cannot see behind the base. The planner turns to face the route, so
+      # reverse is only a nudge.
+      vx_min: -0.05
       vy_max: 0.30
+      wz_max: 0.8
+      az_max: 1.0
+      GoalCritic:
+        cost_weight: 18.0
+      GoalAngleCritic:
+        # Commit to the checked final turn even when its soft clearance cost
+        # first increases. HeightCritic still rejects intersecting samples.
+        threshold_to_consider: 1.25
+        cost_weight: 16.0
       PathFollowCritic:
         # Follow the lateral leg at the door instead of aiming past the corner.
         offset_from_furthest: 5
         cost_weight: 16.0
       HeightCritic:
-        # Prefer a little more room around every padded component. Keep tight
-        # but collision-free trajectories available for the door and docks.
+        # Leave 3 cm past each padded part for tracking/localization error.
+        # Penalize the remaining approach to the edge of that reserve.
         clearance_margin: 0.05
-        clearance_weight: 6.0
+        clearance_reserve: 0.03
+        clearance_weight: 22.0

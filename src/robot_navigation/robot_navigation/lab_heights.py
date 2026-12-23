@@ -9,9 +9,13 @@ from pathlib import Path
 import xml.etree.ElementTree as ET
 
 import numpy as np
+from robot_navigation.lateral_gate import LATERAL_CAP
 from robot_navigation.rail_clearance import box_overlaps
 from robot_simulation.lab_scene import BANDS, HEIGHT, RESOLUTION, vector
 import yaml
+
+LAB_YAW_RATE = .8
+LAB_YAW_ACCEL = 1.
 
 
 def rectangles(travel):
@@ -89,7 +93,7 @@ def polygon(lo, hi):
     return [[hi[0], hi[1]], [hi[0], lo[1]], [lo[0], lo[1]], [lo[0], hi[1]]]
 
 
-def configure(params, travel, output, origin, spawn):
+def configure(params, travel, output, origin, spawn, lateral_zones=None):
     """Share one set of padded bounds across spawn, planner, controller and monitor."""
     layers = np.load(output / 'bands.npy')
     xy = np.array(spawn[:2])
@@ -166,11 +170,26 @@ def configure(params, travel, output, origin, spawn):
         costmap['obstacle_layer']['footprint_clearing_enabled'] = False
     params['planner_server']['ros__parameters']['GridBased']['height_file'] = str(filename)
     # Hold the base still unless navigation owns the robot (see mode_manager).
-    params['planar_velocity_limiter']['ros__parameters']['gate_on_mode'] = True
+    limiter = params['planar_velocity_limiter']['ros__parameters']
+    limiter.update(gate_on_mode=True, max_yaw_rate=LAB_YAW_RATE)
+    smoother = params['velocity_smoother']['ros__parameters']
+    # Match the lab controller yaw limits at both downstream command stages.
+    smoother['max_velocity'][2] = LAB_YAW_RATE
+    smoother['min_velocity'][2] = -LAB_YAW_RATE
+    smoother['max_accel'][2] = LAB_YAW_ACCEL
+    smoother['max_decel'][2] = -LAB_YAW_ACCEL
     controller = params['controller_server']['ros__parameters']
     controller['progress_checker'].update(plugin='nav2_controller::PoseProgressChecker',
                                           required_movement_angle=.25)
     follow = controller['FollowPath']
+    if lateral_zones:
+        # Plan with the same corridor speed and exceptions that the gate enforces.
+        zones = [float(v) for zone in lateral_zones for v in zone]
+        limiter.update(lateral_zones=zones,
+                       resume_accel=[float(v) for v in smoother['max_accel'][:2]])
+        follow['critics'].append('LateralVelocityCritic')
+        follow['LateralVelocityCritic'] = {
+            'lateral_zones': zones.copy(), 'lateral_cap': LATERAL_CAP}
     follow['critics'].append('HeightCritic')
     follow['HeightCritic'] = {'height_file': str(filename)}
     with (output / 'height_params.yaml').open('w') as stream:

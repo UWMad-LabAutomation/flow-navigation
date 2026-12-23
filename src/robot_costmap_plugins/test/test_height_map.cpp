@@ -64,6 +64,34 @@ TEST(HeightMap, SoftClearanceKeepsTightRoutesAndHardCollisionsDistinct)
   EXPECT_EQ(live.clearance(0, .06, 0, .04), Clearance::Blocked);
 }
 
+TEST(HeightMap, ClearanceGradientAgreesWithBlockedAtEveryPose)
+{
+  using Clearance = HeightMap::Clearance;
+  Costmap2D grid(60, 60, .05, -1.5, -1.5, 0);
+  const auto tall = scene(7, grid);
+  const double margin = .04;
+  double last = -1.0;
+  for (int k = 0; k <= 40; ++k) {
+    const double y = k * .0025, yaw = k * .07;
+    double near = -1.0;
+    const auto state = tall.clearance(.0, y, yaw, margin, &near);
+    // The single pass must classify like the two-pass blocked() tests.
+    const bool hard = tall.blocked(0, y, yaw, nullptr, 0.0);
+    const bool padded = tall.blocked(0, y, yaw, nullptr, margin);
+    EXPECT_EQ(state == Clearance::Blocked, hard) << "pose " << k;
+    EXPECT_EQ(state == Clearance::Near, padded && !hard) << "pose " << k;
+    EXPECT_GE(near, 0.0);
+    EXPECT_LE(near, 1.0);
+  }
+  // Moving closer inside the margin never lowers the penalty.
+  for (double y : {.0, .01, .02, .03, .04}) {
+    double near = 0.0;
+    tall.clearance(0, y, 0, margin, &near);
+    EXPECT_GE(near, last);
+    last = near;
+  }
+}
+
 TEST(HeightMap, LiveObstacleAndGridAlignment)
 {
   Costmap2D grid(60, 60, .05, -1.5, -1.5, 0);
@@ -256,3 +284,232 @@ TEST(Staging, GivesUpWhenNowhereHasRoomOrNoTurnIsNeeded)
       open, holonomicApproach(pose(-1.0, 0.2, 0), pose(1.0, 0.2, M_PI / 2))).poses.empty());
 }
 }  // namespace
+
+TEST(Staging, ForwardHeadingsTurnAroundInsteadOfSlidingBackward)
+{
+  const auto pose = [](double x, double y, double yaw) {
+      geometry_msgs::msg::PoseStamped p;
+      p.pose.position.x = x;
+      p.pose.position.y = y;
+      p.pose.orientation.z = std::sin(yaw / 2);
+      p.pose.orientation.w = std::cos(yaw / 2);
+      return p;
+    };
+  const auto line = [&](double yaw, int n = 40) {
+      nav_msgs::msg::Path path;  // travels +y at the given heading
+      for (int i = 0; i <= n; ++i) {path.poses.push_back(pose(0, i * .1, yaw));}
+      return path;
+    };
+  using robot_costmap_plugins::forwardHeadings;
+  using robot_costmap_plugins::travelAngle;
+  // Backward, forward and pure-sideways starts are told apart by the first tangent.
+  EXPECT_NEAR(std::abs(travelAngle(line(-M_PI / 2))), M_PI, 1e-6);
+  EXPECT_NEAR(travelAngle(line(M_PI / 2)), 0.0, 1e-6);
+  EXPECT_NEAR(travelAngle(line(0.0)), M_PI / 2, 1e-6);
+  EXPECT_TRUE(std::isnan(travelAngle(line(0.0, 1))));
+  // Camera view: +-30 degrees is kept, behind and sideways are turned for, and a
+  // replan after a turn keeps turning from 15 degrees.
+  using robot_costmap_plugins::leavesCameraView;
+  EXPECT_FALSE(leavesCameraView(0.0, false));
+  EXPECT_FALSE(leavesCameraView(29.0 * M_PI / 180, false));
+  EXPECT_TRUE(leavesCameraView(-31.0 * M_PI / 180, false));
+  EXPECT_TRUE(leavesCameraView(M_PI / 2, false));
+  EXPECT_TRUE(leavesCameraView(M_PI, false));
+  EXPECT_FALSE(leavesCameraView(14.0 * M_PI / 180, true));
+  EXPECT_TRUE(leavesCameraView(20.0 * M_PI / 180, true));
+  EXPECT_FALSE(leavesCameraView(std::nan(""), false));
+
+  const auto turned = forwardHeadings(line(-M_PI / 2));
+  ASSERT_FALSE(turned.poses.empty());
+  // Spin to face +y first, drive facing +y, spin back to the goal heading.
+  EXPECT_NEAR(tf2::getYaw(turned.poses.front().pose.orientation), -M_PI / 2, 1e-6);
+  EXPECT_NEAR(tf2::getYaw(turned.poses[1].pose.orientation), M_PI / 2, 1e-6);
+  EXPECT_NEAR(tf2::getYaw(turned.poses[20].pose.orientation), M_PI / 2, 1e-6);
+  EXPECT_NEAR(tf2::getYaw(turned.poses.back().pose.orientation), -M_PI / 2, 1e-6);
+  EXPECT_NEAR(turned.poses.back().pose.position.y, 4.0, 1e-9);
+
+  // Spinning later keeps the start heading until that pose, then turns there.
+  const auto later = forwardHeadings(line(-M_PI / 2), 10);
+  ASSERT_FALSE(later.poses.empty());
+  for (size_t i = 0; i <= 10; ++i) {
+    EXPECT_NEAR(tf2::getYaw(later.poses[i].pose.orientation), -M_PI / 2, 1e-6) << i;
+  }
+  EXPECT_NEAR(tf2::getYaw(later.poses[11].pose.orientation), M_PI / 2, 1e-6);
+  EXPECT_NEAR(later.poses[11].pose.position.y, 1.0, 1e-9);
+
+  // A half turn can be pinned to a direction with a mid pose: from -90 to +90 degrees,
+  // counter-clockwise passes 0 (east), clockwise passes 180 (west).
+  const auto ccw = forwardHeadings(line(-M_PI / 2), 10, 0.5, 1.0, true, 1);
+  const auto cw = forwardHeadings(line(-M_PI / 2), 10, 0.5, 1.0, true, -1);
+  ASSERT_EQ(ccw.poses.size(), later.poses.size() + 1);
+  ASSERT_EQ(cw.poses.size(), later.poses.size() + 1);
+  EXPECT_NEAR(tf2::getYaw(ccw.poses[11].pose.orientation), 0.0, 1e-6);
+  EXPECT_NEAR(std::abs(tf2::getYaw(cw.poses[11].pose.orientation)), M_PI, 1e-6);
+  EXPECT_NEAR(ccw.poses[11].pose.position.y, 1.0, 1e-9);  // still the same spot
+  EXPECT_NEAR(tf2::getYaw(ccw.poses[12].pose.orientation), M_PI / 2, 1e-6);
+  // A small turn needs no mid pose.
+  EXPECT_EQ(forwardHeadings(line(0.0), 10, 0.5, 1.0, true, 1).poses.size(), later.poses.size());
+
+  EXPECT_TRUE(forwardHeadings(line(-M_PI / 2, 5)).poses.empty());  // short routes
+  EXPECT_TRUE(forwardHeadings(line(-M_PI / 2), 40).poses.empty());  // no pose left to turn at
+}
+
+TEST(Staging, LaterSidewaysLegIsFoundAndOnlyRewrittenFromThere)
+{
+  const auto pose = [](double x, double y, double yaw) {
+      geometry_msgs::msg::PoseStamped p;
+      p.pose.position.x = x;
+      p.pose.position.y = y;
+      p.pose.orientation.z = std::sin(yaw / 2);
+      p.pose.orientation.w = std::cos(yaw / 2);
+      return p;
+    };
+  using robot_costmap_plugins::firstOffCameraView;
+  using robot_costmap_plugins::forwardHeadings;
+  const double limit = 30.0 * M_PI / 180.0;
+  // 3 m north facing north, then 3 m east still facing north (a sideways slide).
+  nav_msgs::msg::Path path;
+  for (int i = 0; i <= 30; ++i) {path.poses.push_back(pose(0, i * .1, M_PI / 2));}
+  for (int i = 1; i <= 30; ++i) {path.poses.push_back(pose(i * .1, 3.0, M_PI / 2));}
+  const size_t off = firstOffCameraView(path, limit);
+  ASSERT_LT(off, path.poses.size());
+  EXPECT_GE(off, 20u);  // the lookahead sees the corner a little early
+  EXPECT_LE(off, 33u);
+  const auto fixed = forwardHeadings(path, off, 0.5, 1.0, false);
+  ASSERT_FALSE(fixed.poses.empty());
+  // Before the spin the route's own (forward) headings are untouched.
+  EXPECT_NEAR(tf2::getYaw(fixed.poses[5].pose.orientation), M_PI / 2, 1e-6);
+  // After it the base faces its travel direction, east.
+  EXPECT_NEAR(tf2::getYaw(fixed.poses[fixed.poses.size() - 10].pose.orientation), 0.0, 1e-6);
+  // A forward route, and a final approach that turns to the goal heading, are in view.
+  nav_msgs::msg::Path straight;
+  for (int i = 0; i <= 30; ++i) {straight.poses.push_back(pose(0, i * .1, M_PI / 2));}
+  EXPECT_EQ(firstOffCameraView(straight, limit), straight.poses.size());
+  straight.poses.back() = pose(0, 3.0, -M_PI / 2);
+  straight.poses[29] = pose(0, 2.9, 0.0);
+  EXPECT_EQ(firstOffCameraView(straight, limit), straight.poses.size());
+}
+
+TEST(Staging, FirstBlockedPoseFindsWhereTheWholeBodyFirstHits)
+{
+  using robot_costmap_plugins::firstBlockedPose;
+  Costmap2D grid(60, 60, .05, -1.5, -1.5, 0);
+  const auto tall = scene(7, grid);
+  const auto pose = [](double x, double y, double yaw) {
+      geometry_msgs::msg::PoseStamped p;
+      p.pose.position.x = x;
+      p.pose.position.y = y;
+      p.pose.orientation.z = std::sin(yaw / 2);
+      p.pose.orientation.w = std::cos(yaw / 2);
+      return p;
+    };
+  // North along x = 0.025 from y = -1.0: the raised arm (half-width 0.4) touches the
+  // fixture at y = 0.45 - 0.4 = 0.05, which is pose 21 of the route.
+  nav_msgs::msg::Path hit;
+  for (int i = 0; i <= 40; ++i) {hit.poses.push_back(pose(0.025, -1.0 + i * .05, 0.0));}
+  const size_t at = firstBlockedPose(tall, hit);
+  ASSERT_LT(at, hit.poses.size());
+  EXPECT_GE(at, 20u);
+  EXPECT_LE(at, 22u);
+  // A path that stays clear of it reports the route size, and a blocked start reports 0.
+  nav_msgs::msg::Path clear;
+  for (int i = 0; i <= 20; ++i) {clear.poses.push_back(pose(0.025, -1.0 + i * .05, 0.0));}
+  EXPECT_EQ(firstBlockedPose(tall, clear), clear.poses.size());
+  nav_msgs::msg::Path inside;
+  inside.poses = {pose(0.025, 0.3, 0.0), pose(0.025, 0.2, 0.0), pose(0.025, 0.1, 0.0)};
+  EXPECT_EQ(firstBlockedPose(tall, inside), 0u);
+  // A tighter margin finds the hit no later than margin 0 does.
+  EXPECT_LE(firstBlockedPose(tall, hit, 0.04), at);
+}
+
+TEST(Staging, GradualHeadingsTurnWhileDrivingAtALimitedRate)
+{
+  const auto pose = [](double x, double y, double yaw) {
+      geometry_msgs::msg::PoseStamped p;
+      p.pose.position.x = x;
+      p.pose.position.y = y;
+      p.pose.orientation.z = std::sin(yaw / 2);
+      p.pose.orientation.w = std::cos(yaw / 2);
+      return p;
+    };
+  using robot_costmap_plugins::gradualHeadings;
+  // 4 m north while facing south: a 180 degree turn that no spin has room for.
+  nav_msgs::msg::Path path;
+  for (int i = 0; i <= 80; ++i) {path.poses.push_back(pose(0, i * .05, -M_PI / 2));}
+  const auto turned = gradualHeadings(path, 0, 1.2);
+  ASSERT_FALSE(turned.poses.empty());
+  EXPECT_NEAR(tf2::getYaw(turned.poses.front().pose.orientation), -M_PI / 2, 1e-9);
+  for (size_t i = 1; i + 1 < turned.poses.size(); ++i) {
+    const double dy = std::hypot(
+      turned.poses[i].pose.position.x - turned.poses[i - 1].pose.position.x,
+      turned.poses[i].pose.position.y - turned.poses[i - 1].pose.position.y);
+    const double dturn = std::abs(std::remainder(
+        tf2::getYaw(turned.poses[i].pose.orientation) -
+        tf2::getYaw(turned.poses[i - 1].pose.orientation), 2 * M_PI));
+    EXPECT_LE(dturn, 1.2 * dy + 1e-9) << i;  // never faster than the allowed rate
+  }
+  // 180 degrees at 1.2 rad/m takes about 2.6 m; by 3.5 m it faces north.
+  EXPECT_NEAR(tf2::getYaw(turned.poses[70].pose.orientation), M_PI / 2, 0.05);
+  // Poses before `from` keep their headings, and the route is too short otherwise.
+  const auto later = gradualHeadings(path, 20, 1.2);
+  EXPECT_NEAR(tf2::getYaw(later.poses[10].pose.orientation), -M_PI / 2, 1e-9);
+  EXPECT_TRUE(gradualHeadings(path, 80, 1.2).poses.empty());
+}
+
+TEST(Staging, TimeEstimateScoresReverseAndSidewaysSlowAndNudgeGoesAhead)
+{
+  using robot_costmap_plugins::estimateSeconds;
+  using robot_costmap_plugins::TimeModel;
+  using robot_costmap_plugins::withForwardNudge;
+  const auto pose = [](double x, double y, double yaw) {
+      geometry_msgs::msg::PoseStamped p;
+      p.pose.position.x = x;
+      p.pose.position.y = y;
+      tf2::Quaternion q;
+      q.setRPY(0, 0, yaw);
+      p.pose.orientation = tf2::toMsg(q);
+      return p;
+    };
+  TimeModel m;  // 0.40 forward, 0.05 reverse and sideways, 1.2 rad/s
+  const auto drive = [&](double yaw) {
+      nav_msgs::msg::Path path;  // 1 m along +x at the given heading
+      path.poses = {pose(0, 0, yaw), pose(0.5, 0, yaw), pose(1.0, 0, yaw)};
+      return path;
+    };
+  EXPECT_NEAR(estimateSeconds(drive(0.0), m), 1.0 / 0.40, 1e-9);        // forward
+  EXPECT_NEAR(estimateSeconds(drive(M_PI), m), 1.0 / 0.05, 1e-9);       // backing up
+  EXPECT_NEAR(estimateSeconds(drive(M_PI / 2), m), 1.0 / 0.05, 1e-9);   // sideways
+  // A spin in place costs its angle over the yaw rate; translation and turn overlap.
+  nav_msgs::msg::Path spin;
+  spin.poses = {pose(0, 0, 0.0), pose(0, 0, M_PI)};
+  EXPECT_NEAR(estimateSeconds(spin, m), M_PI / 1.2, 1e-9);
+  nav_msgs::msg::Path both;
+  both.poses = {pose(0, 0, 0.0), pose(0.2, 0, M_PI / 2)};
+  EXPECT_NEAR(estimateSeconds(both, m), std::max(0.2 / 0.40, (M_PI / 2) / 1.2), 1e-9);
+  EXPECT_DOUBLE_EQ(estimateSeconds(nav_msgs::msg::Path{}, m), 0.0);
+
+  // The nudge drives straight ahead along the start heading, then rejoins the route.
+  nav_msgs::msg::Path route;
+  route.poses = {pose(0, 0, -M_PI / 2), pose(0, 0.1, -M_PI / 2), pose(0, 0.2, -M_PI / 2)};
+  const auto nudged = withForwardNudge(route, 0.2);
+  ASSERT_EQ(nudged.poses.size(), route.poses.size() + 1);
+  EXPECT_NEAR(nudged.poses[1].pose.position.x, 0.0, 1e-9);
+  EXPECT_NEAR(nudged.poses[1].pose.position.y, -0.2, 1e-9);  // facing -y, so ahead is -y
+  EXPECT_NEAR(nudged.poses[2].pose.position.y, 0.1, 1e-9);   // rejoins at the second pose
+  EXPECT_TRUE(withForwardNudge(route, 0.0).poses.empty());
+
+  // Backing 0.5 m blind to spin is slower than driving 0.2 m ahead, spinning, and returning.
+  const auto back = [&]() {
+      nav_msgs::msg::Path path;
+      path.poses = {pose(0, 0, -M_PI / 2), pose(0, 0.5, -M_PI / 2), pose(0, 0.5, M_PI / 2),
+        pose(0, 2.0, M_PI / 2)};
+      return path;
+    }();
+  const auto ahead = [&]() {
+      nav_msgs::msg::Path path;
+      path.poses = {pose(0, 0, -M_PI / 2), pose(0, -0.2, -M_PI / 2), pose(0, -0.2, M_PI / 2),
+        pose(0, 2.0, M_PI / 2)};
+      return path;
+    }();
+  EXPECT_LT(estimateSeconds(ahead, m), estimateSeconds(back, m));
+}

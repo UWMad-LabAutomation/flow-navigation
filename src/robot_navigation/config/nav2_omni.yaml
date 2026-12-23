@@ -14,8 +14,8 @@ planner_server:
 
 controller_server:
   ros__parameters:
-    # Match the dock tolerances in lab_docks.yaml. Not stateful: position must
-    # still hold after the final turn, as the handoff checks both together.
+    # Require position and heading together after the final turn.
+    # The height-aware lab profile tightens both tolerances for docking.
     general_goal_checker:
       stateful: false
       xy_goal_tolerance: 0.08

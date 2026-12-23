@@ -57,7 +57,7 @@ class HeightMap
     void store(double v) {value = v;}
   } lift_;
   static constexpr double res = 0.05;
-  static constexpr double max_margin = 0.05;
+
 
   static Box readBox(std::istream & in, bool oriented)
   {
@@ -74,6 +74,7 @@ class HeightMap
   }
 
 public:
+  static constexpr double max_margin = 0.05;
   enum class Clearance {Clear, Near, Blocked};
 
   bool active() const {return !body_.empty();}
@@ -86,16 +87,83 @@ public:
   }
   bool liftKnown() const {return std::isfinite(lift_.load());}
 
-  // One broad check in open space. Only close passes need a second test
-  // against the hard envelope, at the same sampled lift position.
-  Clearance clearance(double x, double y, double yaw, double margin) const
+  double clearanceMargin(double x, double y, double yaw, double cap) const
   {
     const double q = lift_.load();
     const double lo = std::isfinite(q) ? q : lift_min_;
     const double hi = std::isfinite(q) ? q : lift_max_;
-    if (!blockedAt(x, y, yaw, lo, hi, nullptr, margin)) {return Clearance::Clear;}
-    return margin > 0.0 && !blockedAt(x, y, yaw, lo, hi) ?
-           Clearance::Near : Clearance::Blocked;
+    return touchMargin(x, y, yaw, lo, hi, std::clamp(cap, 0.0, max_margin));
+  }
+
+  // One pass over the candidates. The padded body first touches a box when the
+  // margin reaches the largest per-axis separation divided by how much one
+  // unit of margin widens that axis, so the smallest such margin is a distance
+  // gradient: <= 0 blocked, in (0, margin] near, above margin clear. nearness
+  // (optional) gets 1 - gap / margin in [0, 1) for Near, 0 for Clear.
+  Clearance clearance(
+    double x, double y, double yaw, double margin, double * nearness = nullptr) const
+  {
+    margin = std::clamp(margin, 0.0, max_margin);
+    const double gap = clearanceMargin(x, y, yaw, margin);
+    if (nearness) {
+      *nearness = (gap <= 0.0 || margin <= 0.0) ? 1.0 : std::max(0.0, 1.0 - gap / margin);
+    }
+    if (gap <= 0.0) {return Clearance::Blocked;}
+    if (gap > margin) {
+      if (nearness) {*nearness = 0.0;}
+      return Clearance::Clear;
+    }
+    return margin > 0.0 ? Clearance::Near : Clearance::Blocked;
+  }
+
+  // Smallest margin in (0, cap] at which the body touches anything, else a value
+  // above cap. Returns <= 0 when it already touches or leaves the map at margin 0.
+  double touchMargin(
+    double x, double y, double yaw, double q0, double q1, double cap) const
+  {
+    if (!std::isfinite(x + y + yaw + q0 + q1)) {return 0.0;}
+    const double c = std::cos(yaw), s = std::sin(yaw), a = std::abs(c), b = std::abs(s);
+    double best = cap + 1.0;
+    for (const auto & part : body_) {
+      const auto & body = part.shape;
+      const double z0 = body.z0 + (part.moving ? q0 : 0.0);
+      const double z1 = body.z1 + (part.moving ? q1 : 0.0);
+      const double px = x + c * body.x - s * body.y, py = y + s * body.x + c * body.y;
+      const double hx0 = a * body.hx + b * body.hy, hy0 = b * body.hx + a * body.hy;
+      const double widen = a + b;  // map-edge growth per unit of margin
+      const double edge = std::min(
+        std::min(px - hx0 - ox_, ox_ + width_ * res - px - hx0),
+        std::min(py - hy0 - oy_, oy_ + height_ * res - py - hy0));
+      if (edge < 0.0) {return 0.0;}
+      best = std::min(best, edge / widen);
+      const auto gapTo = [&](const Box & ob) {
+          if (ob.z1 < z0 || ob.z0 > z1) {return best;}
+          const double dx = ob.x - px, dy = ob.y - py;
+          const double ca = std::abs(c * ob.c + ob.s * s);
+          const double sa = std::abs(s * ob.c - c * ob.s);
+          // Slack of each axis at margin 0, over its margin coefficient.
+          const double g1 = (std::abs(ob.c * dx + ob.s * dy) - ca * body.hx - sa * body.hy -
+            ob.hx) / (ca + sa);
+          const double g2 = (std::abs(ob.c * dy - ob.s * dx) - sa * body.hx - ca * body.hy -
+            ob.hy) / (sa + ca);
+          const double g3 = std::abs(c * dx + s * dy) - body.hx - ca * ob.hx - sa * ob.hy;
+          const double g4 = std::abs(c * dy - s * dx) - body.hy - sa * ob.hx - ca * ob.hy;
+          return std::min(best, std::max(std::max(g1, g2), std::max(g3, g4)));
+        };
+      const int i = int((px - ox_) / res), j = int((py - oy_) / res);
+      const int cell = j * width_ + i;
+      for (size_t k = part.offsets[cell]; k < part.offsets[cell + 1]; ++k) {
+        best = gapTo(part.solids[part.nearby[k]]);
+        if (best <= 0.0) {return best;}
+      }
+      if (!live_.empty()) {
+        for (unsigned int k : live_tiles_[(j / tile) * tile_cols_ + i / tile]) {
+          best = gapTo(live_[k]);
+          if (best <= 0.0) {return best;}
+        }
+      }
+    }
+    return best;
   }
 
   void load(const std::string & path)

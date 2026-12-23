@@ -213,7 +213,7 @@ def _group_hardware(room, parts, grid, origin, layers):
 
 def generate_lab(worlds, output, spawn, show_ceiling=False, full_collisions=False,
                  hallway=False, shadows=True, people=(), layout=None, walkers=(), furnish=True,
-                 roof=True):
+                 roof=True, map_band=None):
     """Generate a private per-launch world and map without changing imported assets."""
     worlds = Path(worlds).resolve()
     assets = worlds / 'lab_twin'
@@ -322,7 +322,7 @@ def generate_lab(worlds, output, spawn, show_ceiling=False, full_collisions=Fals
             bounds.append(('outside_floor', lo, hi, 0.))
             solids.append(np.where(CORNERS > 0, hi, lo))
     grid, origin = occupancy(solids, floor)
-    # Keep the complete /map for localization. Bits identify occupied height bands.
+    # Retain all collision heights for the independent swept-body checks.
     layers = np.zeros_like(grid)
     for bit, bottom, top in BANDS:
         band, _ = occupancy((v for v in solids
@@ -381,6 +381,12 @@ def generate_lab(worlds, output, spawn, show_ceiling=False, full_collisions=Fals
             if hi[2] > 0 and lo[2] <= HEIGHT:
                 print(name, *lo, *hi, yaw, file=stream)
     tree.write(output / 'lab.sdf', encoding='utf-8', xml_declaration=True)
+    if map_band is not None:
+        # The registered 2D map can approximate the supplied ESDF slice. Never
+        # restrict the physical world, route checks or rail bounds to this band.
+        bottom, top = map_band
+        grid, _ = occupancy((v for v in solids
+                             if v[:, 2].max() >= bottom and v[:, 2].min() <= top), floor)
     header = f'P5\n{grid.shape[1]} {grid.shape[0]}\n255\n'.encode()
     (output / 'lab.pgm').write_bytes(header + grid[::-1].tobytes())
     (output / 'lab.yaml').write_text(

@@ -2,4 +2,7 @@
   <class type="mppi::critics::ForwardTravelCritic" base_class_type="mppi::critics::CriticFunction">
     <description>Prefer body-forward motion; relax lateral cost for a known obstacle ahead.</description>
   </class>
+  <class type="mppi::critics::LateralVelocityCritic" base_class_type="mppi::critics::CriticFunction">
+    <description>Prefer transit commands within the lab lateral gate's speed limit.</description>
+  </class>
 </library>

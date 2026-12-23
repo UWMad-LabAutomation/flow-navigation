@@ -2,4 +2,7 @@
   <class type="robot_costmap_plugins::ObservedObstacleLayer" base_class_type="nav2_costmap_2d::Layer">
     <description>Require repeated measured free rays before removing a scan obstacle.</description>
   </class>
+  <class type="robot_costmap_plugins::PassingLayer" base_class_type="nav2_costmap_2d::Layer">
+    <description>Reserve a detected pedestrian's lane until the encounter ends.</description>
+  </class>
 </library>

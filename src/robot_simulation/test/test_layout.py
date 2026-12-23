@@ -18,7 +18,7 @@ from robot_simulation.layout import (
 from robot_simulation.person import (
     check_person, check_walker_spawn, parse_people, person_model, room_keepout,
 )
-from robot_simulation.person_walker import build_route, Route
+from robot_simulation.person_walker import build_route, Route, Walk
 from scipy import ndimage as ndi
 
 WORLDS = Path(__file__).resolve().parents[1] / 'worlds'
@@ -238,12 +238,19 @@ def test_walker_hugs_walls_without_touching_them(tmp_path):
     walker = walkers(spec)[0]
     assert walker['speed'] == pytest.approx(0.6)
     route = Route(build_route(walker['points']))
+    assert route.shuttle and np.ptp(route.loop[:, 0]) == pytest.approx(0.)
+    assert route.pose_at(1.)[2] - route.pose_at(route.length - 1.)[2] == pytest.approx(-math.pi)
+    walk = Walk(route, .6, 0.)
+    for _ in range(400):
+        x, y, _ = walk.step(.05, (-2.16, -9., math.pi/2))
+    assert x == pytest.approx(-2.16) and y == pytest.approx(-11., abs=.03)
+    assert walk.velocity == 0.
     distance = ndi.distance_transform_edt(grid != 0) * RESOLUTION
     gaps = np.array([distance[int((y - origin[1]) / RESOLUTION),
                               int((x - origin[0]) / RESOLUTION)] - 0.28
                      for x, y in route.loop])
-    assert gaps.min() > 0.02
-    assert 0.08 < np.median(gaps) < 0.16
+    assert gaps.min() > 0.07
+    assert 0.10 < np.median(gaps) < 0.20
     assert (tmp_path / 'person_route_0.json').is_file()
     world = ET.parse(tmp_path / 'lab.sdf').find('world')
     plugin = world.find("model[@name='person_0']/plugin")
@@ -511,9 +518,6 @@ def test_north_hall_crates_and_machine_are_solid_and_leave_the_hall_clear(tmp_pa
     assert len(wrapped) == 2
     world = ET.parse(tmp_path / 'lab.sdf').find('world')
     assert world is not None
-    # The walker's westbound lane clears everything on the north wall.
-    route = {tuple(p[:2]) for p in spec['routes']['loop']}
-    assert (5.22, 11.85) in route
 
 
 def test_electrical_boxes_sit_where_asked():
