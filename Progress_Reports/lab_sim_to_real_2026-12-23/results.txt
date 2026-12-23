@@ -1,0 +1,202 @@
+FLOW lab • WSL2 • 2026-12-23 UTC
+ROS 2 Jazzy, Gazebo Harmonic, GTX 1660 SUPER. Simulation only.
+
+What the pictures show
+  lab.png      Gazebo's native screenshot service, ./flow lab with no launch
+               overrides, before the first goal. Only the observer was moved
+               overhead. The five central ceilings are part of the default.
+  robot.png    The same generated FLOW visuals in an empty Gazebo world with
+               a white floor and background. An Ogre 2 camera looked at the
+               raised robot from the front and side. No mesh is distributed.
+  gemini.png   Separate close-up of the locally generated camera housing.
+  dock4.png    Gazebo's view of the completed Room 142 approach, with the
+               rail at 0.881 m and navigation still in control.
+  depth.png    Native 848 × 480 CUDA image in the FLOW viewer at t=6.670 s.
+               Spawn (−3.22, −6.55, −1.19). The crosshair reads 2.604 m of
+               optical depth at a leg of the approaching walker. Black is
+               missing or clipped depth. This is a separate stationary run.
+
+Camera and CPU
+  Gazebo's GUI reported D3D12 (NVIDIA GeForce GTX 1660 SUPER). RViz loaded
+  D3D12. The Gazebo server loaded libcuda and completed its first CUDA frame
+  with 421440 rays and 2123 primitives in the default lab. The GUI renderer
+  and the camera compute backend were checked separately.
+  /camera/depth/image_raw  848 × 480 32FC1 in camera_depth_optical_frame
+  /camera/depth/camera_info  fx 424.0, fy 376.725, cx 423.5, cy 239.5
+  /camera/depth/points     160 × 90 samples, separate navigation grid
+  A separate ROS subscriber measured 29.9 Hz in simulation time. A single
+  30 Hz source frame interval spans 6 or 7 physics ticks. All 1206 scans
+  recorded for the default round trip averaged 30.0 Hz, max gap 35 ms.
+  The viewer can drop display frames under load. At 0.50 real-time factor
+  expect about 15 source frames per wall second.
+
+  A known-distance Gazebo fixture checked the 2 m wall at the center and
+  corners of the image, new/moving occluders, near and far clipping and
+  floor rejection. Max measured floor error was 0.000017 m in that fixture.
+  Recheck after a driver change with a sourced workspace and
+  python3 src/robot_simulation/scripts/check_cpu_camera.py --gpu
+
+  Visible outbound runs on the same route, one CPU core = 100%. Sampled
+  launch process tree over about 24 s, GPU via machine-wide nvidia-smi.
+  Ray times are medians of 50-frame means after the cold-start block.
+
+  Configuration                      CPU       GPU     rays ms   outbound RTF
+  Earlier Bullet 80×45 10 Hz          772.0%    26.9%      5.53      0.613
+  CUDA 80×45 10 Hz, cloud only       720.5%    20.1%      2.08      0.605
+  Final CUDA image + cloud 30 Hz     682.1%    24.1%      5.72      0.504
+
+  The first two runs had no walker. The final run included the walker, live
+  viewer (15.3% of one core), 50 Hz clock relay and revised safety settings.
+  The i2rt sender went from 102.1% to 18.3% of one core after the simulator
+  Portal update. These are samples across revisions, not isolated causal
+  estimates. The larger image workload costs wall time. Physics, scene
+  synchronization (3.39 ms median), ROS, Qt and control still use CPU.
+  RViz logged a startup GLSL sampler error for the indexed map material.
+  This is independent of the CUDA stream and separate depth window.
+  One WSL Gazebo GUI start failed to create a Qt OpenGL context. An unchanged
+  retry loaded D3D12 and CUDA. Software GL remains available for the GUIs.
+
+Motion
+  Start ./flow lab, wait for both lifecycle managers. Send map-frame Nav2
+  goals (−1.75, −3.40, −π/2) and (−2.60, 0.90, −π/2) from default spawn.
+  Both succeeded with all defaults. Peak final commanded speed 0.45 m/s.
+  Recorded poses are Gazebo ground truth. Distances below are separating-axis
+  lower bounds between padded component rectangles and overlapping-height
+  static bounds, using sampled beam height. They are sampled, not continuous.
+
+  Leg        sim s     wall s    RTF    min gap   limiting pair
+  Outbound   14.96      29.67   0.504   36.0 mm   Base / mill_static_collision_708
+  Return     22.86      42.62   0.536   33.9 mm   Gemini / mill_static_collision_708
+
+  Before the extra reserve one run entered the padded base envelope by
+  12.1 mm while the estimated pose still showed 5 mm of clearance. Adding
+  a 30 mm predicted reserve reduced that risk. A repeat without the person
+  had 37.3 and 37.0 mm minimum gaps. The default return still accumulated
+  0.45 m of negative body-X travel. The camera cannot see behind the robot.
+
+  Passing run from (−3.25, −6.56, −π/2) to (−3.1, −12.52, −π/2).
+  The planner used the opposite side, the robot slowed, waited as needed
+  and reached the goal in 25.62 sim seconds. The active polygon was observed
+  from 2.03 to 11.45 s. Minimum sampled center distance 1.202 m. Using a
+  conservative body rectangle [−0.30,0.36] × [−0.40,0.40] m and a 0.28 m
+  walker radius gives 0.453 m minimum estimated gap. Ground truth was used
+  for evaluation only. The synthetic walker uses robot pose to avoid
+  overtaking. This cannot validate real pedestrian safety.
+
+  With the 30 mm reserve and walker present, sent dock1 → dock2 → dock3,
+  retaining navigation ownership. All three completed on their first
+  approach. The extra observer was absent. The final viewer and visual
+  mesh were checked separately after this sequence.
+
+  Dock   truth x,y,yaw (m,m,rad)   beam m   min travel gap   static sweep*
+  1       0.029  −0.865   1.576     0.881      34.5 mm         48 mm
+  2      −1.017   0.030   0.005     0.882      19.0 mm         27 mm
+  3      −0.037   0.933  −1.575     0.881      43.1 mm        113 mm
+
+  *Full stroke at the target, allowing 65 mm position and 0.065 rad heading
+  error simultaneously. Subtract translation and worst corner rotation
+  from static separating-axis gaps. Actual motion can fall short of the
+  predicted reserve. Dock2 was closest at the Gemini near the mill.
+  Handoff at dock3 succeeded. Handback was refused with arms_stowed false
+  and accepted with true.
+
+Room 142 EDM dock and the hallway slowdown
+
+  Run ./flow lab and wait for both lifecycle managers. In the same domain
+  run ./flow dock4. The cabinet front is at Y=4.18 m. The tank opening is
+  offset from the console and centered at X=−8.785 m. Target (−8.785, 3.60,
+  +π/2) places the base center 0.58 m from the cabinet. It leaves 121 mm
+  static clearance for the full stroke across the accepted stop region.
+  The 0.88 m beam height follows the other docks. No sample pickup was tested.
+
+  /rosout showed repeated "tight space, waiting for a still scene" messages.
+  On the straight stretch at X=−5.60 to −7.20 m, the chassis faced about 34°
+  away from travel. MPPI kept asking for sideways velocity beyond 0.05 m/s.
+  The gate repeatedly stopped translation. Short nudges interrupted the
+  observation period. A separate 1.32 s collision-monitor stop followed a
+  delayed odom transform. The monitor correctly held zero until TF recovered.
+
+  The lab MPPI critic now penalizes predicted sideways distance beyond the
+  existing gate cap outside the permitted zones and final 0.75 m approach.
+  The limiter tests actual scan freshness separately from the 0.5 s comparison
+  interval. Its 1.5 s wait, collision checks and speed limits remain in force.
+
+  Full route with CUDA and visible GUIs. Wall times include the action client
+  and the observer's settling interval. Body gap excludes the walker.
+
+  Run           Wall s   Sim s    RTF   Body gap   Walker gap   Beam m
+  Original      397.52   222.09  .559     9.3 mm     0.422 m     0.881
+  Updated       221.75   125.62  .567    32.5 mm     0.393 m     0.882
+  Matched       215.97   123.60  .572    38.3 mm     0.663 m     0.882
+
+  All three actions succeeded on the first approach and peaked at 0.45 m/s.
+  At goal dispatch the walker was heading south at Y=−12.909 m in the
+  original run and −12.914 m in the matched run with the new controller.
+  The first updated run started with the walker heading north at −10.543 m.
+  The closest static pairs were Base / mill_static_collision_992, RightArm /
+  mill_static_collision_1034 and RightArm / mill_static_collision_919.
+  The updated stops were (−8.770, 3.631, 1.545) and (−8.742, 3.629, 1.532)
+  in Gazebo. Gaps are sampled minima, with a 0.28 m walker radius and a
+  conservative rectangle around the robot for the pedestrian comparison.
+  These individual trials do not guarantee a minimum clearance.
+
+  Straight stretch       Sim s   Speed along X   Heading error   Zero XY outputs
+  Original               32.51     0.049 m/s        34.0°          456 / 1209
+  Updated                 4.02     0.398 m/s         5.6°            0 / 134
+  Matched                 3.98     0.402 m/s         9.9°            0 / 133
+
+  Times use Gazebo pose crossings in the south hall. Heading error is the
+  mean absolute difference from west. Counts use /cmd_vel_limited. In the
+  matched run, MPPI reset once while yielding to the walker. Nav2 accepted a
+  new path 0.44 simulated seconds later. The EKF and controller also missed
+  occasional update deadlines. Simulated time still ran slower than wall time.
+
+Isaac interface
+  Used real nvblox_msgs message definitions with synthetic 848 × 480 depth,
+  camera info, a 0.20 m forward / 1.10 m high test mount, TF and visual
+  odometry. A native DistanceMapSlice yielded [−1,100,0] for representative
+  unknown, occupied and free cells. The calibrated scan measured 2.0 m at
+  the test wall. The alternative odom-frame OccupancyGrid and EKF TF owner
+  also worked. With no drive attached, an injected 0.07 m/s smoothed demand
+  passed when ready, became zero on depth, odom or map timeout separately,
+  then recovered when inputs returned. No real Isaac graph, bag, Pi,
+  Jetson, physical camera, payload or actuators were tested.
+
+Drive checks and previous observations worth retaining
+
+  The loopback simulator pins i2rt 4d4c8e33324078a65211ec181ff93b54d2da5e93.
+  The isolated client and the ROS process use separate NumPy environments.
+  Earlier x86-64 checks passed 88 upstream base tests and 300 command and
+  feedback rounds at 50 Hz. A stalled caster latched a fault. Dropped replies
+  tripped the 0.5 s link alarm. In a silence test, 0.30 m/s was zero by the
+  0.8 s sample. A cross-built Ruckig 0.19.4 ran one 5 ms step in AArch64 QEMU.
+  The emulator uses 200 Hz integration. Its achieved velocity still drives
+  approximate Mecanum contacts in Gazebo. Native Jetson timing is unknown.
+
+  Earlier simulation profiles used different drives, geometry and sensors.
+  Keep these limitations in mind when comparing current runs.
+  • Ten doorway goals completed, but returns spent 41–94% of moving time
+    in reverse. A separate repeated doorway trial left only 13 mm of spare
+    clearance. A preferred margin cannot guarantee physical separation.
+  • In an 80 cm slot, sideways entry put 66 cm across the gap. The near
+    wall went inside the blind zone and 78 of 144 scans had no returns.
+    In maze seed 4230490790, a blocked corridor led to a stop after retries.
+    Previously marked cells stayed occupied until visible free space returned.
+  • A prior mill half-turn at (0.615, −0.822) completed twice. Turning
+    elsewhere in the bench gap can clip the base. The bench top near 0.914 m
+    can obstruct a lowered arm. Validate the entire sweep before moving.
+  • An earlier simulated rail profile commanded 0.10 m/s but sampled joint
+    speed reached 0.1059 m/s over 0.25 s. The command limit alone cannot
+    establish actuator speed. Use beam-top height for rail commands.
+  • Earlier offline indexing checks reduced median collision-check time
+    by 61.8% at 40 marks. Scan filtering fell from 363 to 106 µs and rail
+    sweep from 644 to 200 µs. These isolated costs exclude live ROS and GPU work.
+
+Before hardware
+
+  Confirm the Pi revision, single command sender, feedback, independent stop,
+  remote override and explicit timeout zeros. Repeated commands can mask
+  an upstream stall. Verify the full homing stroke and speed under load.
+  Measure the bracket, camera extrinsics, folded dimensions, center of mass,
+  caster response and braking. Verify arm stowage and register the room and
+  docks with uncertainty before considering any physical handoff.

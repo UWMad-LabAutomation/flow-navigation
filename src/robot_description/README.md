@@ -49,7 +49,15 @@ source install/setup.bash
 
 ## Forward-facing Gemini 335L
 
-The provisional 27 × 124 × 29 mm housing sits on a 10 mm shelf at
+[gemini_335l.py](scripts/gemini_335l.py) generates one COLLADA visual for
+Gazebo and RViz at build time. The housing, 95 mm stereo baseline and apertures
+follow the [Orbbec Gemini 330 series drawing, page 14](https://www.orbbec.com/wp-content/uploads/2025/06/Gemini-330-series-Datasheet-V1.6.pdf#page=14).
+The finish, individual lens details, cooling fins and ports are illustrative.
+The navigation collision box and nominal optical frames remain independent.
+See the [assembled robot](../../Progress_Reports/lab_sim_to_real_2026-12-23/robot.png)
+and the [Gazebo camera close-up](../../Progress_Reports/lab_sim_to_real_2026-12-23/gemini.png).
+
+The 27 × 124 × 29 mm housing sits on a 10 mm shelf at
 (0.3075, 0, 0.3205) m, flush with the carriage at X≈0.321 m.
 The simple model uses a taller shelf. Both Gazebo visuals omit collisions
 to prevent self-hits. Measure the bracket and optical center for hardware.

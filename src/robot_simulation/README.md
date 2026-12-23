@@ -8,12 +8,26 @@ center of mass remain provisional.
 `robot_model:=auto` selects the [imported robot](../robot_description/README.md)
 when installed. `lab_twin` requires it. `simple` uses the original box model.
 The imported geometry includes folded arms, grippers and passive D405s.
-The Gemini housing and shelf are visual-only to avoid self-hits.
+The [Gemini housing and shelf](../../Progress_Reports/lab_sim_to_real_2026-12-23/robot.png)
+are visual-only to avoid self-hits. The default lab uses the
+[swerve emulator](../../README.md#flow-swerve-drive) upstream of the contact
+model. The maze and `./flow slam` use the direct Mecanum path.
+
+In swerve mode, the [base bridge](../robot_bringup/robot_bringup/flow_base_bridge.py)
+reads `/cmd_vel` and uses one isolated i2rt sender on loopback. The emulator
+publishes `/swerve/achieved` for Gazebo. The bridge publishes feedback on
+`/wheel/odometry/raw` for state estimation. Only the direct Mecanum path
+bridges `/cmd_vel` straight to Gazebo.
+
+The [swerve configuration](config/swerve.yaml) distinguishes the shipped
+launch limits (`swerve_profile:=shipped_launch`) from the Python class
+defaults (`swerve_profile:=class_defaults`). The [pin check](scripts/check_swerve_pin.py)
+compares both profiles and odometry integration with the pinned source.
 
 ## Launch
 
 Build from the workspace root so `colcon.meta` optimizes the BSD
-[scan converter](../third_party/README.md). This also builds the CPU camera.
+[scan converter](../third_party/README.md). This also builds the camera plugin.
 
 ```bash
 cd ~/robot_ws
@@ -61,10 +75,9 @@ Read the report in three parts.
    whether the prerequisites for automatic selection are visible.
 2. **OpenGL probe.** The script tries `glxinfo -B` (mesa-utils), then
    `qtdiag` if GLX is unavailable or gives no renderer. Both use the shell's
-   settings. Check the vendor and renderer together. On the
-   [tested WSL display](../../Progress_Reports/wsl_graphics_2026-12-21/README.md),
-   the default was `llvmpipe` (CPU), while explicit D3D12 selected the NVIDIA
-   adapter. A missing tool or inaccessible display can leave the result
+   settings. Check the vendor and renderer together. The [current lab
+   run](../../Progress_Reports/lab_sim_to_real_2026-12-23/results.txt) used
+   D3D12 on the GTX 1660 SUPER. A missing tool or inaccessible display can leave the result
    `unknown`. A successful script exit alone says nothing about acceleration.
 3. **Running processes.** With one visible launch in the ROS domain, repeat
    the first command in a second terminal. Check the RViz and Gazebo **GUI**
@@ -79,9 +92,9 @@ to the Gazebo simulation process group and RViz. The standalone probe
 uses your shell unchanged. See the [lab graphics options](../robot_navigation/README.md#wsl-rendering)
 for explicit software fallback and shell override handling.
 
-The [CPU camera](#default-cpu-camera) casts physics rays to generate
-`PointCloud2` under either renderer. Cloud data and `check_cpu_camera.py`
-cannot establish GPU use.
+The [Gemini simulator](../robot_gpu_camera/README.md) selects CUDA independently
+of the GUI renderer. Use `check_cpu_camera.py --gpu` to verify GPU intersections.
+`./flow lab` opens a depth window. `./flow depth` reconnects after closing it.
 
 ## Rolling mill room
 
@@ -103,10 +116,11 @@ and extracts rolling-mill assets under Git-ignored `worlds/lab_twin/`. Keep
 assets, generated files and installed copies local. Later launches work offline.
 
 The [converter](robot_simulation/lab_scene.py) fixes the 2-Hi machine and room
-joints at zero. It preserves the floor and wheel friction. The 5 cm grid projects
-above-floor obstacles reaching below 1.75 m. All 1,570 original collision shapes
-contribute. Grouping small fittings over occupied cells reduces CPU work but
-may change individual camera hits. `full_collisions:=true` keeps separate shapes.
+joints at zero. It preserves the floor and wheel friction. With independent
+height checks and full collisions, the 5 cm map projects obstacles in the
+0.10–1.80 m interval used in the supplied nvblox configuration. The simulator
+retains the complete solids and height bands. Turning off full collisions
+groups small fittings over occupied cells and can change camera hits.
 Hallway and layout walls and floors reuse the lab's cmu and concrete textures at the same scale.
 [`layout.py`](robot_simulation/layout.py) builds them from a plan in metres (east, north, origin
 at the lab door) and rotates it so plan west is lab south. The lab, its docks and rail heights
@@ -122,14 +136,17 @@ the lab, rooms and thresholds. The map and height checks exclude gaps outside th
 Height checks retain each diagonal wall's yaw. The launch views show plan north up.
 [`person.py`](robot_simulation/person.py) builds a 1.71 m, 70 kg person from cylinders, a box
 and a sphere (the batched camera has no capsule support), refuses poses in the rolling-mill room,
-and `person_keepout.txt` in the launch directory gives that rectangle. In the layout the person walks the closed `routes` loop at 0.6 m/s, never stopping.
-[`person_walker.py`](robot_simulation/person_walker.py) is a Gazebo Python system that sets its
-pose from simulation time, so the walk is the same at any real-time factor. The route keeps to
-the right of each hallway about 10 cm from the walls and is checked against the map at launch.
+and `person_keepout.txt` in the launch directory gives that rectangle. The default
+[walker](robot_simulation/person_walker.py) goes up and down one hallway
+lane at up to 0.6 m/s, turns at both ends and waits before overtaking
+the robot from behind. Only the simulated walker uses the robot's world pose.
+Navigation receives the moving obstacle through the camera.
 Robot spawns must stay at least 1 m from the full route. `people:=none` disables it.
 Set `FLOW_WALKER_LOG=/path/file` to record its poses. Robot-person contact is not yet verified.
 The generated lab uses a 5 ms physics step (200 Hz), an integer multiple of
-the IMU, EKF and wheel-odometry rates. The source world and maze retain 1 ms.
+the IMU, EKF and wheel-odometry rates. The [clock relay](../robot_clock_relay)
+forwards the latest simulation timestamp at 50 Hz in the lab. `clock_rate:=0`
+forwards every step. The source world and maze retain 1 ms.
 The launch prints temporary SDF, map and view paths.
 See [navigation goals](../robot_navigation/README.md#rolling-mill-lab).
 
@@ -150,10 +167,12 @@ cardboard-box mesh in `worlds/props/cardboard_box/` (CC0 per Fuel, see its `LICE
 `props:` block of the layout sets the solids and `wall_doors:` mounts the lab's closed door and a
 men's-room sign on a wall face with nothing behind it; the door is solid like the wall.
 
-Two wall-mounted electrical boxes (solid, with a conduit down to the floor) sit in room 150, one
-on the north wall by the closet's corner and one on the lab wall south of the lab door. A wire-EDM machine with a water tank stands on the east wall of room 142
-(the `edm` prop in `props:`). It is a solid box, and its tank is the sample pickup and a future dock
-spot, so its front corridor stays at least 1 m wide.
+Two solid electrical boxes sit in room 150. On the east wall in Room 142,
+the wire-EDM cabinet and console have separate collision boxes. The tank
+opening is offset from the combined footprint. The center is at plan north
+7.035 m. [Dock 4](../../Progress_Reports/lab_sim_to_real_2026-12-23/dock4.png)
+faces the tank from plan east 5.82 m, 0.58 m short of the cabinet front.
+Use `./flow dock4` with the default lab after navigation activates.
 
 Room 142 and its vestibule are furnished as a materials lab: procedural machines (testing machine,
 furnaces, fume hoods, glovebox, mill, lathe, benches) plus Gazebo Fuel models from Open Robotics
@@ -168,7 +187,7 @@ machines stand against the west wall of the south-west lobby, below the cut corn
 extinguisher is in a glass case set into the south hall's west wall (`extinguisher_cases:`), centred
 between the south wall and the machines, with the frame 8 cm proud of the wall. Three stacks of
 cartons sit along the north hall's north wall, with two shrink-wrapped crates and a machine east of
-them. The walker's route steps around the machines, crates and cartons.
+them. The walker stays in the hallway, clear of the machines, crates and cartons.
 
 The loop hallways (`tile_floors:`) use 1 ft marble and beige tiles on the diagonal; the texture is
 `worlds/props/hall_tile/hall_tile.png`, drawn by `scripts/make_hall_tile.py`. All other spaces keep
@@ -182,21 +201,21 @@ The imported `rail_carriage` adds 21.2 kg. A PID position controller holds
 ramps the command at up to 0.10 m/s. One simulated 0.6 m move peaked at
 0.106 m/s. The future hardware interface requires velocity control.
 
-## Default CPU camera
+## Depth camera
 
-The [CPU plugin](../robot_cpu_camera/README.md) casts physics rays against
-current collision shapes, including newly inserted objects. Neither a renderer
-nor a map supplies depth. The temporary world under
+The [camera plugin](../robot_gpu_camera/README.md) traces rays against
+current collision shapes, including newly inserted objects. CUDA and
+Bullet use the same physical scene. The temporary world under
 `/tmp/flow_sensors_*` replaces the ground collision with a slab to avoid
 false DART hits. The SDF stays intact. Floor support ends at
 the visible 100 × 100 m boundary.
 
 | Parameter | Default | Constraint |
 |---|---|---|
-| `camera_ray_width`, `camera_ray_height` | 80 × 45 | Denser rays cost more CPU |
+| `camera_ray_width`, `camera_ray_height` | 80 × 45, lab CUDA 160 × 90 | Separate from the CUDA 848 × 480 depth image |
 | `camera_hfov`, `camera_vfov` | 90°, 65° | Each between 0° and 180° |
 | `camera_near`, `camera_far` | 0.25, 6 m | Positive near below far |
-| `camera_fps` | 30 Hz; lab 10 Hz | Positive, simulation time |
+| `camera_fps` | 30 Hz, lab CPU 10 Hz | Positive, simulation time |
 | `camera_batch` | false; lab true | Use one live Bullet collision snapshot per frame instead of individual Gazebo physics queries |
 | `camera_x`, `camera_y`, `camera_z` | 0.3075, 0, 0.3205 m | Ground-referenced |
 | `camera_roll`, `camera_pitch`, `camera_yaw` | 0, auto, 0 | Radians, positive pitch down |
@@ -215,6 +234,9 @@ Recheck the envelope when moving the camera.
 
 ### Camera topics
 
+The [live viewer](../../Progress_Reports/lab_sim_to_real_2026-12-23/depth.png)
+subscribes to `/camera/depth/image_raw`. Reopen it with `./flow depth`.
+The matching pinhole calibration is on `/camera/depth/camera_info`.
 The bridge publishes `/camera/depth/points` as `PointCloud2` in
 `camera_depth_frame` (X forward, Y left, Z up). First hits outside the optical
 depth range become NaNs. Near objects still occlude farther ones.
@@ -241,7 +263,8 @@ and [datasheet](https://www.orbbec.com/wp-content/uploads/2025/06/Gemini-330-ser
 ### Checks
 
 ```bash
-python3 src/robot_simulation/scripts/check_cpu_camera.py
+python3 src/robot_simulation/scripts/check_cpu_camera.py --gpu  # Require a CUDA frame
+python3 src/robot_simulation/scripts/check_cpu_camera.py         # Native Gazebo rays
 ```
 
 While running, inspect the cloud in RViz with fixed frame `odom`. Empty
@@ -261,15 +284,15 @@ ros2 launch robot_navigation maze_navigation_launch.py \
   gui:=true camera_fps:=10
 ```
 
-Omit the seed for a fresh maze. The generator writes `maze_world.sdf`,
-`maze.yaml` and `maze.pgm` together. Wait for localization and navigation
-to activate before sending an RViz goal.
+Omit the seed for a fresh maze or use `seed:=42` for repeatability. Set
+`output_dir` to override temporary output. AMCL starts at spawn. Wait for
+localization and navigation to activate before sending an RViz goal.
 
-The maze uses 2.5 m corridors, 0.5 m walls and a matching map. AMCL starts
-at spawn. Use `seed:=42` for repeatability and `output_dir` to override
-temporary output. The padded travel footprint is 66 × 80 cm. Keep Gazebo
+The maze uses 2.5 m corridors and 0.5 m walls.
+The padded travel footprint is 66 × 80 cm. Keep Gazebo
 and RViz visible to move obstacles. Supported WSL systems select Mesa D3D12
-for graphics unless overridden. Sensing, state estimation and navigation remain CPU-based throughout the run.
+for graphics unless overridden. The maze defaults to native CPU rays.
+The lab selects CUDA when available. State estimation and navigation use the CPU.
 
 For seed 1400869175, merging wall runs reduced boxes from 242 to 126 and
 improved real-time factor from 0.34 to 0.60 in one visible check.

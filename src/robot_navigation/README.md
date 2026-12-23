@@ -1,9 +1,9 @@
 # FLOW base navigation
 
-**Simulation only.** Default lab navigation knows exact mill geometry.
-Even the flat generated map comes from that model. Camera mapping and
-saved-map navigation better approximate the available observations. A 2D
-grid alone provides neither heights nor localization.
+**Simulation only.** The default lab uses registered mill geometry for full-body
+and rail checks. Camera-only 2D observations cannot verify overhead clearance.
+Use the [four dock shortcuts](#vertical-rail-travel-and-handoff) with the
+default lab or [connect the Isaac inputs](#isaac-ros-inputs) on their own domain.
 
 Build from the workspace root.
 
@@ -15,7 +15,37 @@ source install/setup.bash
 ```
 
 Source both environments in each terminal. Use one launch per ROS domain.
-Profiles use Gazebo, Nav2, RViz and holonomic MPPI.
+Simulation profiles use Gazebo, Nav2, RViz and holonomic MPPI.
+
+## Isaac ROS inputs
+
+`./flow isaac` runs the [flat navigation launch](launch/isaac_navigation.launch.py).
+Start the supplied `vslam_record.launch.py` pipeline separately and source its
+ROS interfaces first. It owns the stereo IR images and calibration, cuVSLAM,
+camera transforms and nvblox. Use one publisher per TF edge. This consumer
+starts neither a drive sender nor Gazebo. Isolate replay from motor clients.
+
+| Upstream input | FLOW use |
+| --- | --- |
+| `/visual_slam/tracking/odometry` | `nav_msgs/Odometry`, odom → base_link. EKF fuses planar pose and publishes `/odom` |
+| `/camera/depth/image_raw` and `/camera/depth/camera_info` | 16UC1 mm or 32FC1 m with matching intrinsics. Optical TF and the 0.10–1.80 m height interval produce a level `/scan` out to 4 m |
+| `/nvblox_node/static_map_slice` | `nvblox_msgs/DistanceMapSlice` in odom at 5 cm. Unknown stays −1. Cells within half a cell diagonal of a surface become occupied in the durable `/map` |
+| `/tf`, `/tf_static` | Use the script's camera mount. The live grid and Nav2 goals are in odom, with no synthetic map transform |
+
+`tf_owner:=isaac` keeps the EKF TF broadcaster off. Use `tf_owner:=ekf` only
+after disabling the upstream odom → base_link broadcaster. Independent
+`wheel_odom_topic:=` and `imu_topic:=` inputs are optional. Configure topic
+names with `./flow isaac --show-args`. A trinary 5 cm odom grid on
+`grid_topic:=/provided_grid` can replace the native slice. Use a distinct
+source topic because the adapter publishes `/map`.
+
+`/isaac_inputs/ready` requires recent usable depth, visual odometry, TF and
+a current live grid. Stale data inhibits the limiter. A bag of raw camera
+topics needs the teammate's pipeline with `camera:=false sim:=true`, bag
+playback with `--clock`, and `./flow isaac use_sim_time:=true`.
+
+Flat modes have no lab dock or rail services. The simulated dock coordinates
+need independent registration before use in any other coordinate system.
 [Simulation settings](../robot_simulation/README.md) control
 mount, FOV, clipping and sampling.
 
@@ -41,8 +71,8 @@ python3 src/robot_simulation/scripts/check_wsl_graphics.py
 
 The [OpenGL probe](../robot_simulation/README.md#wsl-graphics-diagnostics)
 reports its own renderer. GUI environment variables show the requested
-driver. The Gemini point cloud still comes from CPU physics rays, and
-`camera_to_scan` still produces `/scan`.
+driver. Verify CUDA independently with the [camera check](../robot_gpu_camera/README.md).
+The navigation cloud feeds `camera_to_scan` on either backend.
 
 If a GUI cannot create a D3D12 context, use the matching software fallback
 after the previous launch has exited. Run only one command at a time.
@@ -56,8 +86,9 @@ env -u MESA_LOADER_DRIVER_OVERRIDE -u GALLIUM_DRIVER \
 
 ## Rolling mill lab
 
-Complete the [private asset import](../robot_simulation/README.md#rolling-mill-room)
-before the [lab launch](launch/lab_sim.py).
+Complete the [private scene import](../robot_simulation/README.md#rolling-mill-room),
+[robot import](../robot_description/README.md) and
+[one-time swerve setup](../../README.md#flow-swerve-drive) before launching.
 
 ```bash
 ./flow lab
@@ -72,36 +103,52 @@ Run `./flow lab --show-args` for all defaults. Append overrides to `./flow lab` 
 | `ceiling:=false` | Remove all ceilings and light panels |
 | `show_ceiling:=true` | Extend the roof to the entire building |
 | `spawn_x:=-2.6 spawn_y:=0.9 spawn_yaw:=-1.5708` | Set the initial pose in metres and radians. These values reproduce the default to four decimal places |
-| `robot_model:=auto` | Select the detailed model when available. Use `lab_twin` to require it or `simple` for flat navigation |
+| `drive:=swerve` | Default. Run the pinned i2rt client with the `shipped_launch` profile. Use `drive:=mecanum` for the earlier drive |
+| `robot_model:=lab_twin` | Default. Require the folded travel model. Use `auto` to allow a fallback or `simple` for flat navigation |
 | `layers:=false` | Generated map with flat footprint |
 | `slam:=true` | Start mapping camera scans with slam_toolbox |
-| `map:=$HOME/robot_ws/maps/lab.yaml` | Load an existing camera map and initialize AMCL at the mapping spawn |
 | `planner:=hybrid` | Forward Hybrid A* paths with flat footprint |
 | `layout:=mse_lab_approx` | Default. The [floor plan](../robot_simulation/layouts/mse_lab_approx.yaml) adds the loop hallway, room 150 and room 142 with a 2 m double door. `layout:=none` restores the original fixed hallway. |
 | `hallway:=false` | Close the lab and omit the surrounding layout, overriding `layout` |
 | `furnishings:=false` | Hide visual-only furnishings. Equipment in drivable rooms stays visible and solid |
 | `shadows:=false` | Turn off the default sun shadows to gain GUI frame rate |
-| `people:='x,y,yaw;x,y,yaw'` | Standing people. Default `auto` walks the loop at 0.6 m/s, or places one person past the original hallway with `layout:=none`. Use `people:=none` to disable people. The rolling-mill room is off limits to people. |
-| `camera_batch:=false` | Compare against native Gazebo physics rays; same sampling grid, much slower in the detailed room |
-| `camera_fps:=10` | Set depth camera frames per simulated second |
+| `people:='x,y,yaw;x,y,yaw'` | Standing people. Default `auto` walks back and forth in one lane at up to 0.6 m/s, or places one person past the original hallway with `layout:=none`. Use `people:=none` to disable people. The rolling-mill room is off limits to people. |
+| `camera_batch:=false` | Use native Gazebo physics rays |
+| `camera_backend:=auto` | Select CUDA when available. Use `cpu` for Bullet |
+| `camera_fps:=auto` | 30 Hz for CUDA, 10 Hz for CPU in simulation time |
+| `depth_window:=false` | Show depth in RViz in place of the separate window. `depth_image:=false` disables both |
 | `use_imu:=false` | Use wheel odometry alone |
 | `gui:=false` / `use_rviz:=false` | Disable the Gazebo window or RViz independently |
-| `full_collisions:=true` | Keep individual collision shapes for small fittings |
+| `full_collisions:=true` | Default. Keep individual collision shapes for small fittings |
 | [`software_gl:=auto`](#wsl-rendering) | Select graphics automatically. Use `1` for software GL or `0` to clear a shell software flag. |
 
 Only static lab Omni with the imported model and height layers enables rail
-control and docks. Never combine `slam:=true` and `map:=`. Defaults include
-`camera_batch:=true camera_fps:=10 use_imu:=true gui:=true use_rviz:=true`.
+control and docks. Defaults include
+`camera_batch:=true camera_fps:=auto use_imu:=true gui:=true use_rviz:=true`.
+
+A compact off-map depth cluster can reserve the pedestrian side of a
+corridor. A live grid also requires observed movement. The planner and
+controller receive a temporary `/navigation/passing_zone`. The limiter
+slows or stops near the track and keeps blind lateral motion capped.
+A pair of known walls and enough space are required to suggest a pass.
+This geometric heuristic cannot classify people or see behind the robot.
 
 The [lab controller overlay](config/nav2_lab_omni.yaml) applies only with
-height-aware static Omni. It permits 0.45 m/s forward and 0.30 m/s sideways,
+height-aware static Omni. It permits 0.40 m/s forward and 0.30 m/s sideways,
 and looks five path samples beyond the furthest rollout instead of twelve
-to follow lateral steps at corners. MPPI penalizes time within 5 cm of the
-padded full-body envelope. This is a preference, not guaranteed clearance.
-The hard 2 cm padding, collision checks, acceleration limits, reverse limit
-and final combined speed cap still apply. Flat Omni (including SLAM and saved
-maps) keeps its 0.20 m/s axis limits. See [timing and route
-checks](../../Progress_Reports/lab_motion_2026-12-21/README.md).
+to follow lateral steps at corners. MPPI rejects predicted intrusions into
+a 3 cm reserve beyond 2 cm padding, allows an escape from an existing
+shortfall and scores clearance up to 5 cm. Localization and plant lag
+affect the actual gap. Lab limits are 0.45 m/s combined, 0.8 rad/s yaw
+and 0.05 m/s reverse. Flat Omni keeps its 0.20 m/s axis limits.
+
+On the expanded floor plan, [MPPI](../robot_mppi_critics/README.md) and
+the [lateral gate](robot_navigation/lateral_gate.py) use the same mill and
+doorway rectangles. During transit outside them, MPPI scores each sample's
+sideways motion above 0.05 m/s. The gate still enforces the cap. In a tight
+space, a larger sideways request holds translation until 1.5 s of still
+observations. Scans are compared every 0.5 s. Freshness uses the latest
+valid return so the comparison interval cannot cause a false timeout.
 
 Generated lab map and world coordinates coincide. Spawn is (−2.6, 0.9) m,
 yaw −π/2 toward the door. The launch checks start clearance and initializes
@@ -110,22 +157,9 @@ Choose a spawn at least 1 m from every standing person and every point of the wa
 route. A closer spawn on the route raises `Can not spawn in person's path` before Gazebo starts.
 The route remains available for navigation after launch.
 
-For the [recorded goals](../../Progress_Reports/lab_sim_2026-12-18/README.md),
-add `hallway:=false spawn_x:=-0.75 spawn_y:=-0.85 spawn_yaw:=1.5708`.
-Use **Nav2 Goal** and drag toward +Y (90°). Wait between goals.
-
-| Goal | X (m) | Y (m) |
-|---|---:|---:|
-| Mill center | 0.00 | −0.85 |
-| Drive end | 0.65 | −0.85 |
-| Return | −0.75 | −0.85 |
-
-Send the center goal in terminal 2.
-
-```bash
-ros2 action send_goal /navigate_to_pose nav2_msgs/action/NavigateToPose \
-  '{pose: {header: {frame_id: map}, pose: {position: {x: 0.0, y: -0.85}, orientation: {z: 0.70710678, w: 0.70710678}}}}'
-```
+For a cross-building goal, run `./flow dock4` from a second terminal.
+The robot leaves the mill, follows the hallway, enters the double doors
+and moves through the vestibule to Room 142. [View the lab from above](../../Progress_Reports/lab_sim_to_real_2026-12-23/lab.png).
 
 ### Turning between the mill and bench
 
@@ -204,21 +238,31 @@ ros2 service call /robot_mode/handoff robot_rail_interfaces/srv/Handoff \
   acceleration. Static geometry, live lethal cells, base motion or tracking
   errors can prevent or stop travel. Collision-monitor bands follow the rail
   and arms. Failed updates block motion.
-- [Dock configuration](config/lab_docks.yaml) includes `mill_center`,
-  `drive_end`, the feed table placeholder `dock1`, the mill wheel `dock2`
-  and Mill 3 `dock3`. Relaunch the lab after editing this file so both managers
-  reload it. `rail_range: [low, high]` can restrict the required clearance interval.
+- Edit [lab_docks.yaml](config/lab_docks.yaml) and relaunch to reload the
+  targets in both managers. `rail_range: [low, high]` limits the required
+  clearance interval. The older `mill_center` and `drive_end` positioning
+  goals have no default lowering request.
 
 With `./flow lab` running and Nav2 ready, use VS Code Run and Debug or Run Task,
 or run the corresponding command in a second terminal.
 
 | VS Code shortcut | Command | Destination |
 | --- | --- | --- |
-| **FLOW: Mill 1 Dock** | `./flow dock1` | Mill feed table placeholder |
-| **FLOW: Mill Wheel Dock** | `./flow dock2` | Mill wheel pose captured in Gazebo |
-| **FLOW: Mill 3 Dock** | `./flow dock3` | Mill 3 pose captured in Gazebo |
+| **FLOW: Mill 1 Dock** | `./flow dock1` | Feed table (0, −0.87, π/2) |
+| **FLOW: Mill Wheel Dock** | `./flow dock2` | Wheel (−1.06, 0.03, 0) |
+| **FLOW: Mill 3 Dock** | `./flow dock3` | Mill 3 (−0.07, 0.94, −π/2) |
+| **FLOW: Dock 4 EDM** | `./flow dock4` | Room 142 tank (−8.785, 3.60, +π/2) |
 
-All three shortcuts raise the rail for transit, drive to the dock, recheck clearance
+The targets use metres and radians in the generated lab map. Each
+accepts 6.5 cm and 0.065 rad of pose error. The preflight checks the full
+rail sweep across that tolerance region. These remain simulation targets.
+
+[Dock 4](../../Progress_Reports/lab_sim_to_real_2026-12-23/dock4.png)
+requires the expanded layout and the open lab door. The target faces
+the center of the tank opening, 0.58 m back from the cabinet face. The
+rail height is an example. Sample pickup and gripper reach are unverified.
+
+All four shortcuts raise the rail for transit, drive to the dock, recheck clearance
 and lower to 0.88 m while staying in navigation mode. The equivalent ROS goal
 for Mill 1 uses `.nan` to select the configured height. A numeric override
 replaces `rail_height_m`.
@@ -231,7 +275,7 @@ ros2 action send_goal /dock_and_prepare robot_rail_interfaces/action/DockAndPrep
 Plain Nav2 goals do **not** raise the rail first. Restore transit with
 `/rail/move` or another dock action before departing. The e-stop sign spans
 1.37–1.45 m. Higher positions can collide. Hardware requires a velocity adapter.
-See [rail results](../../Progress_Reports/rail_travel_2026-12-19/README.md).
+See the [simulation evidence](../../Progress_Reports/lab_sim_to_real_2026-12-23/results.txt).
 
 ## Sideways corridor entry
 
@@ -265,7 +309,6 @@ PreferForward, and limits forward and lateral motion to 0.20 m/s per axis.
 Cost weight 2.5 and critical threshold 240 permit overlapping inflation bands.
 Every predicted step checks clearance. Use a known clear corridor.
 The forward Gemini cannot verify side or rear clearance.
-See [sideways tests](../../Progress_Reports/sideways_2026-12-18/README.md).
 
 ## Localization, clearance and recovery
 
@@ -308,20 +351,8 @@ marks. Rolling windows, resets and footprint clearing can remove cells.
 Global and local updates run at 2 and 5 Hz. Default trees check path validity
 at 2 Hz, retain observations, wait two seconds before retry and allow a slow
 0.30 m backup plus one second of observation before the final retry.
-See [maze results](../../Progress_Reports/maze_obstacles_2026-12-18/README.md).
 
-### Imported maps and mazes
-
-Supply a matching world and YAML with a resolvable image path.
-
-```bash
-ros2 launch robot_navigation navigation_launch.py \
-  world:=/absolute/path/to/world.sdf map:=/absolute/path/to/my_map.yaml
-```
-
-In RViz use frame `map`, **2D Pose Estimate** at spawn, then **Nav2 Goal**.
-Override the preset with
-`rviz_config:=/absolute/path/to/custom.rviz`.
+### Generated mazes
 
 ```bash
 ros2 launch robot_navigation maze_navigation_launch.py \
@@ -378,31 +409,3 @@ and watch for unseen carts.
 `slam_toolbox` builds a flat grid from camera scans relative to the start.
 Scan matching drifted 0.65 m and is disabled. Simulated wheel/gyro odometry
 is optimistic. AMCL, height checks, rail and docks are off.
-
-## Map by teleoperation, then navigate on the saved map (simulation only)
-
-Start the SLAM launch above in terminal 1. In terminal 2 use `i` and `,`
-for forward/reverse, `j` and `l` to turn, Shift-J/L to slide and `k` to stop.
-
-```bash
-ros2 run teleop_twist_keyboard teleop_twist_keyboard --ros-args \
-  -p speed:=0.2 -p turn:=0.5 -r cmd_vel:=cmd_vel_nav
-```
-
-Save while mapping remains active. Keep `--free 0.196` so unseen cells
-stay unknown. Choose a new basename to preserve existing maps.
-
-```bash
-mkdir -p ~/robot_ws/maps
-ros2 run nav2_map_server map_saver_cli -f ~/robot_ws/maps/lab --free 0.196
-```
-
-Stop the mapping launch. Reload with the same layout, spawn and matching filename.
-
-```bash
-ros2 launch robot_navigation lab_sim.py map:=$HOME/robot_ws/maps/lab.yaml \
-  hallway:=true spawn_x:=-2.6 spawn_y:=0.9 spawn_yaw:=-1.5708
-```
-
-`map_server` and AMCL use the flat footprint without heights, rail or docks.
-Routes may cross unseen cells.
