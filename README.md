@@ -292,7 +292,6 @@ build. Use one launch per ROS domain and select Gazebo with `GZ_PARTITION`.
 | [robot_state_estimation](src/robot_state_estimation/README.md) | Wheel/gyro EKF config, launch, and checks |
 | [third_party](src/third_party/README.md) | Vendored `pointcloud_to_laserscan` 2.0.2 ([BSD LICENSE](src/third_party/pointcloud_to_laserscan/LICENSE)) |
 | [Progress_Reports](Progress_Reports) | Current simulation evidence and screenshots |
-| [AGENTS.md](AGENTS.md) | Agent context, invariants, and working agreement |
 
 Project packages declare Apache-2.0.
 

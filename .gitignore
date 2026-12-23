@@ -71,5 +71,8 @@ Code_Current_State_and_i2rt_review.txt
 
 # Local-only org rundown
 UWMad_LabAutomation_repo_rundown.txt
-# Local Claude Code permission rules
+
+# Local agent instructions and permissions
+/AGENTS.md
+/CLAUDE.md
 .claude/settings.local.json
